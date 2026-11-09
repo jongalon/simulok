@@ -1,0 +1,30 @@
+# Python cache
+__pycache__/
+*.py[cod]
+
+# Python packaging
+*.egg-info/
+build/
+dist/
+
+# Testing
+.pytest_cache/
+.coverage
+htmlcov/
+
+# Jupyter notebooks
+.ipynb_checkpoints/
+
+# Conda and virtual environments
+.conda/
+.venv/
+venv/
+env/
+
+# Operating system
+.DS_Store
+Thumbs.db
+
+# Local environment variables
+.env
+.env.*
