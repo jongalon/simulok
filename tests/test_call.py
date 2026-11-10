@@ -1,5 +1,7 @@
-from pathlib import Path
+import numpy as np
+import soundfile as sf
 import pytest
+from pathlib import Path
 from simulok.call import Call
 
 
@@ -299,3 +301,150 @@ def test_optional_dictionary_independent_copy(attribute):
     assert getattr(call, attribute)["key"] == "value"
 
 
+def test_sample_rate(tmp_path):
+    sample_rate = 8000
+    audio = np.zeros(sample_rate)
+
+    audio_path = tmp_path / "test.wav"
+    sf.write(audio_path, audio, sample_rate)
+
+    call = Call("call_001", audio_path)
+
+    assert call.sample_rate == sample_rate
+
+
+def test_duration(tmp_path):
+    sample_rate = 8000
+    duration = 2.5
+
+    audio = np.zeros(int(sample_rate * duration))
+
+    audio_path = tmp_path / "test.wav"
+    sf.write(audio_path, audio, sample_rate)
+
+    call = Call("call_001", audio_path)
+
+    assert call.duration == duration
+
+
+def test_load_audio(tmp_path):
+    sample_rate = 8000
+    original_audio = np.array([0.0, 0.25, -0.25, 0.5])
+
+    audio_path = tmp_path / "test.wav"
+    sf.write(audio_path, original_audio, sample_rate, subtype="FLOAT")
+
+    call = Call("call_001", audio_path)
+
+    loaded_audio, loaded_sample_rate = call.load_audio()
+
+    assert loaded_sample_rate == sample_rate
+    np.testing.assert_allclose(loaded_audio, original_audio)
+
+def test_load_audio_stereo(tmp_path):
+    sample_rate = 8000
+
+    audio = np.array([
+        [0.10, -0.10],
+        [0.20, -0.20],
+        [0.30, -0.30],
+    ])
+
+    audio_path = tmp_path / "stereo.wav"
+    sf.write(audio_path, audio, sample_rate, subtype="FLOAT")
+
+    call = Call("call_001", audio_path)
+
+    loaded_audio, loaded_sample_rate = call.load_audio()
+
+    assert loaded_sample_rate == sample_rate
+    assert loaded_audio.shape == (3, 2)
+    np.testing.assert_allclose(loaded_audio, audio)
+
+
+def test_load_audio_missing_file(tmp_path):
+    audio_path = tmp_path / "missing.wav"
+
+    call = Call("call_001", audio_path)
+
+    assert not audio_path.exists()
+
+    with pytest.raises(sf.SoundFileError):
+        call.load_audio()
+
+def test_load_audio_empty_file(tmp_path):
+    audio_path = tmp_path / "empty.wav"
+
+    sf.write(audio_path, np.array([]), 8000)
+
+    call = Call("call_001", audio_path)
+
+    with pytest.raises(ValueError, match="at least one sample"):
+        call.load_audio()
+
+
+def test_load_audio_invalid_file(tmp_path):
+    audio_path = tmp_path / "invalid.wav"
+
+    audio_path.write_text("This is not a WAV file")
+
+    call = Call("call_001", audio_path)
+
+    with pytest.raises(sf.SoundFileError):
+        call.load_audio()
+
+@pytest.mark.parametrize("bad_sample", [float("nan"), float("inf"), float("-inf")])
+def test_load_audio_rejects_nonfinite_samples(tmp_path, bad_sample):
+    path = tmp_path / "nonfinite.wav"
+    sf.write(path, np.array([0.1, bad_sample]), 8000, subtype="FLOAT")
+    with pytest.raises(ValueError, match="must be finite"):
+        Call("call_001", path).load_audio()
+
+
+def test_load_audio_rejects_nonfinite_stereo_sample(tmp_path):
+    path = tmp_path / "nonfinite_stereo.wav"
+    sf.write(path, np.array([[0.1, 0.2], [0.3, float("nan")]]), 8000, subtype="FLOAT")
+    with pytest.raises(ValueError, match="must be finite"):
+        Call("call_001", path).load_audio()
+
+
+def test_load_audio_rejects_out_of_range_intervals(tmp_path):
+    path = tmp_path / "short.wav"
+    sf.write(path, np.zeros(8000), 8000)
+    call = Call("call_001", path, active_intervals=[(0.2, 1.01)])
+    with pytest.raises(ValueError, match="exceeds the WAV duration"):
+        call.load_audio()
+
+
+def test_load_audio_accepts_intervals_at_duration_boundary(tmp_path):
+    path = tmp_path / "short.wav"
+    sf.write(path, np.zeros(8000), 8000)
+    call = Call("call_001", path, active_intervals=[(0.8, 1.0), (0.1, 0.9)])
+    audio, rate = call.load_audio()
+    assert audio.shape == (8000,)
+    assert rate == 8000
+
+
+def test_validate_audio_success(tmp_path):
+    path = tmp_path / "valid.wav"
+    sf.write(path, np.zeros(80), 8000)
+    assert Call("call_001", path, active_intervals=[(0, 0.01)]).validate_audio() is None
+
+
+def test_validate_audio_rejects_empty_wav(tmp_path):
+    path = tmp_path / "empty.wav"
+    sf.write(path, np.array([]), 8000)
+    with pytest.raises(ValueError, match="at least one sample"):
+        Call("call_001", path).validate_audio()
+
+
+def test_validate_audio_rejects_out_of_range_interval(tmp_path):
+    path = tmp_path / "short.wav"
+    sf.write(path, np.zeros(80), 8000)
+    with pytest.raises(ValueError, match="exceeds the WAV duration"):
+        Call("call_001", path, active_intervals=[(0, 0.02)]).validate_audio()
+
+
+def test_constructor_does_not_require_existing_wav(tmp_path):
+    call = Call("call_001", tmp_path / "later.wav")
+    assert not call.audio_path.exists()
