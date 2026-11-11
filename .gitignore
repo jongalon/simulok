@@ -25,6 +25,9 @@ env/
 .DS_Store
 Thumbs.db
 
+#raw audio files
+simulok_data/
+
 # Local environment variables
 .env
 .env.*
