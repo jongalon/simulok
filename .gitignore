@@ -32,5 +32,3 @@ simulok_data/
 .env
 .env.*
 
-# Vscode settings
-.vscode/settings.json
