@@ -141,6 +141,28 @@ def test_raven_missing_file(tmp_path):
 
 
 
+def test_raven_duplicate_views(tmp_path):
+    raven_file = tmp_path / "selections.txt"
+
+    raven_file.write_text(
+        "Selection\tView\tBegin Time (s)\tEnd Time (s)\n"
+        "1\tWaveform 1\t1.0\t2.0\n"
+        "1\tSpectrogram 1\t1.0\t2.0\n"
+        "2\tWaveform 1\t3.0\t4.0\n"
+        "2\tSpectrogram 1\t3.0\t4.0\n",
+        encoding="utf-8",
+    )
+
+    selections = load_raven_selections(raven_file)
+
+    assert selections == [
+        {"selection": 1, "start_time": 1.0, "end_time": 2.0},
+        {"selection": 2, "start_time": 3.0, "end_time": 4.0},
+    ]
+
+
+
+
 
 
 def test_extract_audio_correct_samples():

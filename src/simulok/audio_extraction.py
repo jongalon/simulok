@@ -77,6 +77,7 @@ def load_raven_selections(file_path: str | Path) -> list[dict]:
     }
 
     selections = []
+    seen_selections = set()
 
     with Path(file_path).open("r", encoding="utf-8-sig", newline="") as file:
         reader = csv.DictReader(file, delimiter="\t")
@@ -100,6 +101,12 @@ def load_raven_selections(file_path: str | Path) -> list[dict]:
 
             if start_time < 0 or end_time <= start_time:
                 raise ValueError("Invalid selection time interval")
+
+            # Skip identical selections exported from multiple Raven views.
+            selection_key = (selection_id, start_time, end_time)
+            if selection_key in seen_selections:
+                continue
+            seen_selections.add(selection_key)
 
             selections.append({
                 "selection": selection_id,
