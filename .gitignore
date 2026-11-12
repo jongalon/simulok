@@ -31,3 +31,6 @@ simulok_data/
 # Local environment variables
 .env
 .env.*
+
+# Vscode settings
+.vscode/settings.json

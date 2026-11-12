@@ -74,7 +74,8 @@ def test_non_integer_channel():
     audio = np.zeros((100, 2))
 
     with pytest.raises(TypeError):
-        select_channel(audio, channel=0.5)
+        # Deliberately pass an invalid type to verify runtime validation.
+        select_channel(audio, channel=0.5)  # pyright: ignore[reportArgumentType]
 
 
 
