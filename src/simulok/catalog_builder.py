@@ -74,6 +74,9 @@ def load_call_manifest(manifest_path, datasets_dir):
                 row["annotation_path"], required=False
             )
 
+            if audio_path is None:
+                raise ValueError(f"Missing audio path at row {row_number}")
+            
             if audio_path.suffix.lower() != ".wav":
                 raise ValueError(f"Audio file must be WAV: {audio_path}")
 
