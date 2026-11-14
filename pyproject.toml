@@ -11,12 +11,12 @@ dependencies = [
     "numpy>=2,<3",
     "soundfile>=0.14,<0.15",
     "scipy>=1.16,<1.17",
+    "matplotlib",
 ]
 [project.optional-dependencies]
 dev = [
     "pytest>=9,<10",
     "ipykernel",
-    "matplotlib",
 ]
 
 [tool.setuptools.packages.find]

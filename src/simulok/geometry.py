@@ -1,0 +1,167 @@
+
+"""Utilities for two-dimensional recorder geometries."""
+
+import math
+from numbers import Real
+
+import matplotlib.pyplot as plt
+from matplotlib.axes import Axes
+from matplotlib.figure import Figure
+
+
+def validate_geometry(
+    geometry: dict[str, tuple[float, float]],
+) -> None:
+    """Validate recorder identifiers and Cartesian coordinates in meters."""
+    if not isinstance(geometry, dict):
+        raise TypeError("geometry must be a dictionary")
+
+    if not geometry:
+        raise ValueError("geometry must not be empty")
+
+    positions = set()
+
+    for recorder_id, coordinates in geometry.items():
+        if not isinstance(recorder_id, str):
+            raise TypeError("recorder IDs must be strings")
+
+        if not recorder_id.strip():
+            raise ValueError("recorder IDs must not be empty")
+
+        if not isinstance(coordinates, (tuple, list)):
+            raise TypeError(
+                f"Coordinates for {recorder_id} must be a tuple or list"
+            )
+
+        if len(coordinates) != 2:
+            raise ValueError(
+                f"Coordinates for {recorder_id} must contain exactly two values"
+            )
+
+        for value in coordinates:
+            if isinstance(value, bool) or not isinstance(value, Real):
+                raise TypeError(
+                    f"Coordinates for {recorder_id} must be real numbers"
+                )
+
+            if not math.isfinite(value):
+                raise ValueError(
+                    f"Coordinates for {recorder_id} must be finite"
+                )
+
+        position = (float(coordinates[0]), float(coordinates[1]))
+
+        if position in positions:
+            raise ValueError(
+                f"Duplicate recorder position: {position}"
+            )
+
+        positions.add(position)
+
+
+def generate_grid(
+    rows: int,
+    cols: int,
+    spacing_x: float,
+    spacing_y: float,
+) -> dict[str, tuple[float, float]]:
+    """Generate a rectangular recorder grid with its origin at (0, 0)."""
+    for name, value in (("rows", rows), ("cols", cols)):
+        if isinstance(value, bool) or not isinstance(value, int):
+            raise TypeError(f"{name} must be an integer")
+
+        if value <= 0:
+            raise ValueError(f"{name} must be positive")
+
+    for name, value in (
+        ("spacing_x", spacing_x),
+        ("spacing_y", spacing_y),
+    ):
+        if isinstance(value, bool) or not isinstance(value, Real):
+            raise TypeError(f"{name} must be a real number")
+
+        if not math.isfinite(value) or value <= 0:
+            raise ValueError(f"{name} must be finite and positive")
+
+    geometry = {}
+    id_width = max(2, len(str(rows * cols)))
+
+    for row in range(rows):
+        for col in range(cols):
+            index = row * cols + col + 1
+            recorder_id = f"R{index:0{id_width}d}"
+
+            geometry[recorder_id] = (
+                float(col * spacing_x),
+                float(row * spacing_y),
+            )
+
+    validate_geometry(geometry)
+
+    return geometry
+
+
+
+
+def plot_geometry(
+    geometry: dict[str, tuple[float, float]],
+    title: str = "Recorder geometry",
+    show_grid: bool = True,
+    marker_size: float = 28,
+    marker_color: str = "0.55",
+    label_fontsize: float = 9,
+) -> tuple[Figure, Axes]:
+    """Plot a two-dimensional recorder geometry in meters."""
+    validate_geometry(geometry)
+
+    fig, ax = plt.subplots()
+
+    xs = []
+    ys = []
+
+    for recorder_id, (x, y) in geometry.items():
+        xs.append(x)
+        ys.append(y)
+
+        ax.scatter(
+            x,
+            y,
+            color=marker_color,
+            s=marker_size,
+            zorder=3,
+        )
+
+        ax.annotate(
+            recorder_id,
+            (x, y),
+            xytext=(4, 4),
+            textcoords="offset points",
+            fontsize=label_fontsize,
+            color="0.25",
+        )
+
+    ax.set_xlabel("X (m)")
+    ax.set_ylabel("Y (m)")
+    ax.set_title(title)
+    ax.set_aspect("equal", adjustable="box")
+
+    x_min, x_max = min(xs), max(xs)
+    y_min, y_max = min(ys), max(ys)
+
+    x_span = x_max - x_min
+    y_span = y_max - y_min
+
+    x_pad = max(4.0, 0.12 * x_span)
+    y_pad = max(4.0, 0.08 * y_span)
+
+    ax.set_xlim(x_min - x_pad, x_max + x_pad)
+    ax.set_ylim(y_min - y_pad, y_max + y_pad)
+
+    if show_grid:
+        ax.grid(True, linestyle="--", alpha=0.4)
+    else:
+        ax.grid(False)
+
+    fig.tight_layout()
+
+    return fig, ax
