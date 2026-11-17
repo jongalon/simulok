@@ -198,3 +198,120 @@ def test_plot_custom_style():
         assert ax.get_xlim()[1] > 20
     finally:
         plt.close(fig)
+
+
+def test_plot_sources_inside_array():
+    recorders = generate_grid(2, 2, 20, 20)
+    sources = {"P001": (3.0, 7.0), "P002": (15.0, 13.0)}
+    fig, ax = plot_geometry(recorders, source_positions=sources)
+    try:
+        assert len(ax.collections) == len(recorders) + len(sources)
+        assert {text.get_text() for text in ax.texts} == set(recorders) | {"P1", "P2"}
+
+        legend = ax.get_legend()
+        assert legend is not None
+        assert {text.get_text() for text in legend.get_texts()} == {"Recorders","Sources",}
+        assert ax.get_aspect() == 1.0
+    finally:
+        plt.close(fig)
+
+
+def test_plot_sources_outside_array():
+    recorders = generate_grid(2, 2, 20, 20)
+    sources = {"P001": (-25.0, 55.0), "P002": (80.0, -30.0)}
+    fig, ax = plot_geometry(recorders, source_positions=sources)
+    try:
+        xmin, xmax = ax.get_xlim()
+        ymin, ymax = ax.get_ylim()
+        assert xmin < -25 and xmax > 80
+        assert ymin < -30 and ymax > 55
+    finally:
+        plt.close(fig)
+
+
+def test_plot_source_coincident_with_recorder():
+    recorders = {"R01": (0.0, 0.0)}
+    sources = {"P001": (0.0, 0.0)}
+    fig, ax = plot_geometry(recorders, source_positions=sources)
+    try:
+        assert len(ax.collections) == 2
+    finally:
+        plt.close(fig)
+
+
+def test_plot_sources_invalid_input():
+    with pytest.raises((TypeError, ValueError)):
+        plot_geometry({"R01": (0.0, 0.0)}, source_positions={"P001": (float("nan"), 0.0)})
+
+
+def test_plot_sources_empty_rejected():
+    with pytest.raises(ValueError):
+        plot_geometry({"R01": (0.0, 0.0)}, source_positions={})
+
+
+def test_plot_none_preserves_recorder_only():
+    recorders = generate_grid(2, 2, 20, 20)
+    fig, ax = plot_geometry(recorders, source_positions=None)
+    try:
+        assert len(ax.collections) == 4
+        assert len(ax.texts) == 4
+        assert ax.get_legend() is None
+    finally:
+        plt.close(fig)
+
+
+@pytest.mark.parametrize(
+    "show_recorder_labels, show_source_labels",
+    [
+        (True, True),
+        (True, False),
+        (False, True),
+        (False, False),
+    ],
+)
+def test_plot_geometry_label_visibility(
+    show_recorder_labels,
+    show_source_labels,
+):
+    recorders = generate_grid(2, 2, 20.0, 20.0)
+    sources = {"P001": (5.0, 5.0), "P002": (15.0, 15.0)}
+
+    fig, ax = plot_geometry(
+        recorders,
+        source_positions=sources,
+        show_recorder_labels=show_recorder_labels,
+        show_source_labels=show_source_labels,
+    )
+
+    try:
+        expected_labels = set()
+
+        if show_recorder_labels:
+            expected_labels.update(recorders)
+
+        if show_source_labels:
+            expected_labels.update({"P1", "P2"})
+
+        actual_labels = {text.get_text() for text in ax.texts}
+
+        assert actual_labels == expected_labels
+    finally:
+        plt.close(fig)
+
+
+def test_plot_full_source_labels():
+    recorders = generate_grid(2, 2, 20, 20)
+    sources = {"P001": (5.0, 5.0)}
+
+    fig, ax = plot_geometry(
+        recorders,
+        source_positions=sources,
+        compact_source_labels=False,
+    )
+
+    try:
+        labels = {text.get_text() for text in ax.texts}
+        assert "P001" in labels
+        assert "P1" not in labels
+    finally:
+        plt.close(fig)

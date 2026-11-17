@@ -1,4 +1,3 @@
-
 """Utilities for two-dimensional recorder geometries."""
 
 import math
@@ -102,7 +101,6 @@ def generate_grid(
 
 
 
-
 def plot_geometry(
     geometry: dict[str, tuple[float, float]],
     title: str = "Recorder geometry",
@@ -110,9 +108,38 @@ def plot_geometry(
     marker_size: float = 28,
     marker_color: str = "0.55",
     label_fontsize: float = 9,
+    source_positions: dict[str, tuple[float, float]] | None = None,
+    show_recorder_labels: bool = True,
+    show_source_labels: bool = True,
+    source_color: str = "tab:blue",
+    source_marker_size: float | None = None,
+    source_label_fontsize: float | None = None,
+    compact_source_labels: bool = True,
+    legend_loc: str = "outside",
 ) -> tuple[Figure, Axes]:
-    """Plot a two-dimensional recorder geometry in meters."""
+    """Plot recorder geometry and optional stationary source positions in meters.
+
+    Source IDs remain unchanged; only their displayed labels may be shortened.
+    legend_loc accepts "outside", "upper right", or "none".
+    """
+    from matplotlib.lines import Line2D
+
     validate_geometry(geometry)
+
+    if source_positions is not None:
+        from simulok.source_positions import validate_source_positions
+        validate_source_positions(source_positions)
+
+    if legend_loc not in ("outside", "upper right", "none"):
+        raise ValueError(
+            "legend_loc must be 'outside', 'upper right', or 'none'"
+        )
+
+    if source_marker_size is None:
+        source_marker_size = marker_size * 1.5
+
+    if source_label_fontsize is None:
+        source_label_fontsize = max(6, label_fontsize - 2)
 
     fig, ax = plt.subplots()
 
@@ -124,21 +151,84 @@ def plot_geometry(
         ys.append(y)
 
         ax.scatter(
-            x,
-            y,
+            x, y,
             color=marker_color,
             s=marker_size,
             zorder=3,
         )
 
-        ax.annotate(
-            recorder_id,
-            (x, y),
-            xytext=(4, 4),
-            textcoords="offset points",
-            fontsize=label_fontsize,
-            color="0.25",
-        )
+        if show_recorder_labels:
+            ax.annotate(
+                recorder_id,
+                (x, y),
+                xytext=(4, 4),
+                textcoords="offset points",
+                fontsize=label_fontsize,
+                color="0.25",
+            )
+
+    if source_positions is not None:
+        for position_id, (x, y) in source_positions.items():
+            xs.append(x)
+            ys.append(y)
+
+            ax.scatter(
+                x, y,
+                color=source_color,
+                marker="^",
+                s=source_marker_size,
+                zorder=4,
+            )
+
+            if show_source_labels:
+                displayed_id = position_id
+
+                if compact_source_labels:
+                    prefix = position_id.rstrip("0123456789")
+                    suffix = position_id[len(prefix):]
+
+                    if suffix:
+                        displayed_id = f"{prefix}{int(suffix)}"
+
+                ax.annotate(
+                    displayed_id,
+                    (x, y),
+                    xytext=(4, -9),
+                    textcoords="offset points",
+                    fontsize=source_label_fontsize,
+                    color=source_color,
+                )
+
+        if legend_loc != "none":
+            handles = [
+                Line2D(
+                    [], [],
+                    linestyle="None",
+                    marker="o",
+                    color=marker_color,
+                    label="Recorders",
+                ),
+                Line2D(
+                    [], [],
+                    linestyle="None",
+                    marker="^",
+                    color=source_color,
+                    label="Sources",
+                ),
+            ]
+
+            if legend_loc == "outside":
+                ax.legend(
+                    handles=handles,
+                    loc="upper left",
+                    bbox_to_anchor=(1.02, 1),
+                    borderaxespad=0,
+                )
+            else:
+                ax.legend(
+                    handles=handles,
+                    loc="upper right",
+                )
 
     ax.set_xlabel("X (m)")
     ax.set_ylabel("Y (m)")
