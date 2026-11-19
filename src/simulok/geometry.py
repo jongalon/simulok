@@ -255,3 +255,57 @@ def plot_geometry(
     fig.tight_layout()
 
     return fig, ax
+
+
+
+def build_recorder_config(
+    recorder_geometry: dict[str, tuple[float, float]],
+) -> dict[str, dict]:
+    """Build recorder configurations from a validated 2D geometry.
+
+    Each recorder contains its position in meters. Additional properties
+    can be added later without modifying the original geometry.
+    """
+    validate_geometry(recorder_geometry)
+
+    return {
+        recorder_id: {
+            "position": (float(position[0]), float(position[1]))
+        }
+        for recorder_id, position in recorder_geometry.items()
+    }
+
+
+
+def extract_recorder_geometry(
+    recorder_config: dict[str, dict],
+) -> dict[str, tuple[float, float]]:
+    """Extract and validate 2D recorder geometry from configurations.
+
+    Additional recorder properties are ignored. The input configuration
+    is not modified.
+    """
+    if not isinstance(recorder_config, dict):
+        raise TypeError("recorder_config must be a dictionary")
+
+    geometry = {}
+
+    for recorder_id, config in recorder_config.items():
+        if not isinstance(config, dict):
+            raise TypeError(
+                f"Configuration for {recorder_id} must be a dictionary"
+            )
+
+        if "position" not in config:
+            raise ValueError(
+                f"Missing position for recorder {recorder_id}"
+            )
+
+        geometry[recorder_id] = config["position"]
+
+    validate_geometry(geometry)
+
+    return {
+        recorder_id: (float(position[0]), float(position[1]))
+        for recorder_id, position in geometry.items()
+    }
