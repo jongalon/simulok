@@ -35,8 +35,8 @@ def test_add_and_retrieve_call(tmp_path, make_wav):
 def test_add_multiple_calls(tmp_path, make_wav):
     catalog = CallCatalog("test_catalog", tmp_path / "catalog")
 
-    catalog.add_call(Call("call_001", make_wav("bird_1.wav")))
-    catalog.add_call(Call("call_002", make_wav("bird_2.wav")))
+    catalog.add_call(Call("call_001", make_wav("bird_1.wav"), species="Parus major"))
+    catalog.add_call(Call("call_002", make_wav("bird_2.wav"), species="Parus major"))
 
     assert catalog.list_calls() == ["call_001", "call_002"]
     assert len(list((catalog.catalog_path / "audio").glob("*.wav"))) == 2
@@ -45,10 +45,10 @@ def test_add_multiple_calls(tmp_path, make_wav):
 def test_reject_duplicate_call_id(tmp_path, make_wav):
     catalog = CallCatalog("test_catalog", tmp_path / "catalog")
 
-    catalog.add_call(Call("call_001", make_wav("bird_1.wav")))
+    catalog.add_call(Call("call_001", make_wav("bird_1.wav"), species="Parus major"))
 
     with pytest.raises(ValueError, match="Duplicate call_id"):
-        catalog.add_call(Call("call_001", make_wav("bird_2.wav")))
+        catalog.add_call(Call("call_001", make_wav("bird_2.wav"), species="Parus major"))
 
 
 def test_get_missing_call(tmp_path):
@@ -82,7 +82,7 @@ def test_wav_copy_is_identical(tmp_path, make_wav):
     catalog = CallCatalog("test_catalog", tmp_path / "catalog")
     source_path = make_wav("original.wav")
 
-    catalog.add_call(Call("call_001", source_path))
+    catalog.add_call(Call("call_001", source_path, species="Parus major"))
     stored_path = catalog.get_call("call_001").audio_path
 
     assert source_path.read_bytes() == stored_path.read_bytes()
@@ -90,7 +90,7 @@ def test_wav_copy_is_identical(tmp_path, make_wav):
 
 def test_add_missing_audio(tmp_path):
     catalog = CallCatalog("test_catalog", tmp_path / "catalog")
-    call = Call("call_001", tmp_path / "missing.wav")
+    call = Call("call_001", tmp_path / "missing.wav", species="Parus major")
 
     with pytest.raises(FileNotFoundError):
         catalog.add_call(call)
@@ -125,7 +125,11 @@ def test_save_and_load_catalog(tmp_path, make_wav):
     assert loaded_call.individual_id == "bird_01"
     assert loaded_call.source_recording_id == "recording_01"
     assert loaded_call.active_intervals == [(0.2, 0.5), (0.8, 0.9)]
-    assert loaded_call.provenance == {"dataset": "test"}
+    assert loaded_call.provenance["dataset"] == "test"
+
+    ingestion = loaded_call.provenance["catalog_ingestion"]
+    assert ingestion["selected_channel"] == 0
+    assert ingestion["source_channels"] == 1
     assert loaded_call.metadata == {"quality": "A"}
     assert loaded_call.audio_path.is_file()
 
@@ -136,7 +140,7 @@ def test_preserve_interval_semantics(tmp_path, make_wav, intervals):
     catalog = CallCatalog("test_catalog", catalog_path)
 
     catalog.add_call(
-        Call("call_001", make_wav("bird.wav"), active_intervals=intervals)
+        Call("call_001", make_wav("bird.wav"), active_intervals=intervals, species="Parus major")
     )
     catalog.save()
 
@@ -260,7 +264,7 @@ def test_calls_share_annotation(tmp_path, make_wav):
             call_id=f"call_{index:03d}",
             audio_path=make_wav(f"bird_{index}.wav"),
             provenance={"annotation_id": "raven_001"},
-        )
+         species="Parus major")
         catalog.add_call(call)
 
     catalog.save()
@@ -284,7 +288,7 @@ def test_validate_empty_catalog(tmp_path):
 def test_validate_catalog_with_audio(tmp_path, make_wav):
     catalog = CallCatalog("test_catalog", tmp_path / "catalog")
 
-    catalog.add_call(Call("call_001", make_wav("bird.wav")))
+    catalog.add_call(Call("call_001", make_wav("bird.wav"), species="Parus major"))
 
     assert catalog.validate() is None
 
@@ -292,7 +296,7 @@ def test_validate_catalog_with_audio(tmp_path, make_wav):
 def test_validate_missing_audio(tmp_path, make_wav):
     catalog = CallCatalog("test_catalog", tmp_path / "catalog")
 
-    catalog.add_call(Call("call_001", make_wav("bird.wav")))
+    catalog.add_call(Call("call_001", make_wav("bird.wav"), species="Parus major"))
 
     stored_path = catalog.get_call("call_001").audio_path
     stored_path.unlink()

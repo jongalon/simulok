@@ -314,7 +314,7 @@ def example_catalog(tmp_path):
                 call_id=call_id,
                 audio_path=path,
                 active_intervals=intervals,
-            )
+             species="Parus major")
         )
 
     return catalog
@@ -402,7 +402,7 @@ def test_prepare_catalog_rejects_silence(tmp_path):
     sf.write(path, np.zeros(8000), 8000, subtype="FLOAT")
 
     catalog = CallCatalog("silent_catalog", tmp_path / "catalog")
-    catalog.add_call(Call("silent_call", path))
+    catalog.add_call(Call("silent_call", path, species="Parus major"))
 
     with pytest.warns(RuntimeWarning, match="silent_call"):
         with pytest.raises(ValueError, match="silent_call"):
@@ -414,7 +414,7 @@ def test_prepare_catalog_warns_low_amplitude(tmp_path):
     sf.write(path, np.full(8000, 1e-7), 8000, subtype="FLOAT")
 
     catalog = CallCatalog("weak_catalog", tmp_path / "catalog")
-    catalog.add_call(Call("weak_call", path))
+    catalog.add_call(Call("weak_call", path, species="Parus major"))
 
     with pytest.warns(RuntimeWarning) as captured:
         result = prepare_catalog(catalog, sample_rate=8000)
