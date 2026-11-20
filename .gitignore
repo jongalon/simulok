@@ -28,6 +28,10 @@ Thumbs.db
 #raw audio files
 simulok_data/
 
+# local configuration files
+local/
+
+
 # Local environment variables
 .env
 .env.*
