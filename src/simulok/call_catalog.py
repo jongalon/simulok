@@ -35,6 +35,28 @@ def _next_identity(species, occupied):
         index += 1
     return f"{species}_{index}"
 
+def _validate_catalog_filename(filename, suffix):
+    """Validate a portable filename without directory components."""
+    if (
+        not isinstance(filename, str)
+        or not filename
+        or filename.strip() != filename
+        or filename.endswith(".")
+        or any(char in filename for char in '/\\:*?"<>|')
+        or any(ord(char) < 32 for char in filename)
+        or Path(filename).suffix.lower() != suffix.lower()
+    ):
+        raise ValueError(f"Invalid catalog filename: {filename!r}")
+
+    stem = Path(filename).stem.upper()
+    reserved = {"CON", "PRN", "AUX", "NUL"}
+    reserved.update(f"COM{i}" for i in range(1, 10))
+    reserved.update(f"LPT{i}" for i in range(1, 10))
+
+    if stem in reserved:
+        raise ValueError(f"Reserved catalog filename: {filename!r}")
+
+    return filename
 
 class CallCatalog:
     """Manage original or prepared vocalizations in portable directories.
@@ -143,7 +165,7 @@ class CallCatalog:
                 return call.species
         return None
 
-    def add_call(self, call):
+    def add_call(self, call, *, filename=None):
         """Import one Call, selecting channel 0 for multichannel WAV input."""
         self._assert_writable()
         if not isinstance(call, Call):
@@ -181,7 +203,10 @@ class CallCatalog:
                 raise ValueError(f"Provisional individual ID collision: {identity}")
 
         audio_dir = self.catalog_path / "audio"
-        filename = f"{len(self._calls) + 1:06d}.wav"
+        if filename is None:
+            filename = f"{len(self._calls) + 1:06d}.wav"
+        else:
+            filename = _validate_catalog_filename(filename, ".wav")
         destination = audio_dir / filename
         if destination.exists():
             raise FileExistsError(f"Destination already exists: {destination}")
@@ -235,7 +260,7 @@ class CallCatalog:
     def list_calls(self):
         return list(self._calls)
 
-    def add_annotation(self, annotation_id, annotation_path):
+    def add_annotation(self, annotation_id, annotation_path, *, filename=None):
         """Copy an external annotation into the draft catalog."""
         self._assert_writable()
         if annotation_id in self._annotations:
@@ -244,7 +269,10 @@ class CallCatalog:
         if not source.is_file():
             raise FileNotFoundError(f"Annotation file not found: {source}")
         annotations_dir = self.catalog_path / "annotations"
-        filename = f"{len(self._annotations) + 1:06d}{source.suffix}"
+        if filename is None:
+            filename = f"{len(self._annotations) + 1:06d}{source.suffix}"
+        else:
+            filename = _validate_catalog_filename(filename, source.suffix)
         destination = annotations_dir / filename
         if destination.exists():
             raise FileExistsError(f"Destination already exists: {destination}")
@@ -255,26 +283,66 @@ class CallCatalog:
     def get_annotation(self, annotation_id):
         return self._annotations[annotation_id]
 
-    def _verify_source_catalog(self):
+    def _validate_source_reference(self):
+        """Validate source catalog metadata without accessing the source."""
         if self.catalog_type != "prepared":
             return
+
         ref = self._source_catalog
-        if not isinstance(ref, dict) or set(ref) != {"catalog_id", "relative_path"}:
-            raise ValueError("source_catalog requires catalog_id and relative_path")
+        if not isinstance(ref, dict) or set(ref) != {
+            "catalog_id", "relative_path"
+        }:
+            raise ValueError(
+                "source_catalog requires catalog_id and relative_path"
+            )
+
         if not isinstance(ref["catalog_id"], str) or not ref["catalog_id"].strip():
             raise ValueError("source_catalog.catalog_id must be nonempty")
-        path = _portable_path(self.catalog_path, ref["relative_path"], allow_parent=True)
+
+        _portable_path(
+            self.catalog_path,
+            ref["relative_path"],
+            allow_parent=True,
+        )
+
+    def verify_source_catalog(self):
+        """Explicitly verify the referenced original catalog."""
+        if self.catalog_type != "prepared":
+            return True
+
+        self._validate_source_reference()
+
+        ref = self._source_catalog
+        path = _portable_path(
+            self.catalog_path,
+            ref["relative_path"],
+            allow_parent=True,
+        )
         metadata_file = path / "catalog.json"
+
         if not metadata_file.is_file():
-            raise FileNotFoundError(f"Source catalog metadata missing: {metadata_file}")
+            raise FileNotFoundError(
+                f"Source catalog metadata missing: {metadata_file}"
+            )
+
         with metadata_file.open("r", encoding="utf-8") as file:
             data = json.load(file)
-        if data.get("catalog_id") != ref["catalog_id"] or data.get("catalog_type", "original") != "original":
-            raise ValueError("Prepared catalog does not match its referenced original catalog")
+
+        if (
+            data.get("catalog_id") != ref["catalog_id"]
+            or data.get("catalog_type", "original") != "original"
+        ):
+            raise ValueError(
+                "Prepared catalog does not match its referenced original catalog"
+            )
+
         if data.get("status", "finalized") != "finalized":
             raise ValueError("Referenced original catalog must be finalized")
+
         source_catalog = CallCatalog.load(path)
         source_catalog.validate()
+
+        return True
 
     def validate(self):
         """Validate all audio, annotation paths, and identities."""
@@ -307,7 +375,7 @@ class CallCatalog:
                 raise FileNotFoundError(f"Annotation file not found: {annotation}")
             if not annotation.resolve().is_relative_to(self.catalog_path):
                 raise ValueError("Catalog annotation must be inside the catalog directory")
-        self._verify_source_catalog()
+        self._validate_source_reference()
 
     def _metadata(self, status):
         calls = []
@@ -478,5 +546,5 @@ class CallCatalog:
             if not resolved.is_file():
                 raise FileNotFoundError(f"Annotation file not found: {resolved}")
             catalog._annotations[annotation_id] = resolved
-        catalog._verify_source_catalog()
+        catalog._validate_source_reference()
         return catalog
