@@ -17,12 +17,12 @@ from simulok.audio_preparation import prepare_catalog
 SPECIES = "Athene noctua"
 
 
-def write_wav(path, *, stereo=False, sr=8000):
+def write_wav(path, *, stereo=False, sr=8000, subtype="PCM_16"):
     t = np.arange(sr, dtype=float) / sr
     first = 0.1 * np.sin(2 * np.pi * 600 * t)
     second = -0.2 * np.cos(2 * np.pi * 300 * t)
     samples = np.column_stack((first, second)) if stereo else first
-    sf.write(path, samples, sr, subtype="PCM_16")
+    sf.write(path, samples, sr, subtype=subtype)
     return path
 
 
@@ -203,7 +203,7 @@ def test_prepared_catalog_loads_without_source_metadata(tmp_path):
         source_catalog={"catalog_id": "original", "relative_path": "../original"},
         preparation_config={"sample_rate": 192000, "normalization": "active_rms"},
     )
-    prepared.add_call(call(write_wav(tmp_path / "b.wav")))
+    prepared.add_call(call(write_wav(tmp_path / "b.wav", sr=192000, subtype="FLOAT")))
     prepared.finalize()
     loaded = CallCatalog.load(tmp_path / "prepared")
     assert loaded.source_catalog["catalog_id"] == "original"
@@ -406,7 +406,7 @@ def test_prepared_source_reference_rejects_wrong_catalog_id(tmp_path):
         source_catalog={"catalog_id": "not_one", "relative_path": "../one"},
         preparation_config={"sample_rate": 16000},
     )
-    prepared.add_call(call(write_wav(tmp_path / "b.wav")))
+    prepared.add_call(call(write_wav(tmp_path / "b.wav", sr=16000, subtype="FLOAT")))
     prepared.finalize()
 
     with pytest.raises(ValueError, match="does not match"):
@@ -486,7 +486,7 @@ def test_prepared_reference_fails_if_source_audio_missing(tmp_path):
         source_catalog={"catalog_id": "one", "relative_path": "../one"},
         preparation_config={"sample_rate": 192000},
     )
-    prepared.add_call(call(write_wav(tmp_path / "b.wav")))
+    prepared.add_call(call(write_wav(tmp_path / "b.wav", sr=192000, subtype="FLOAT")))
     original.get_call("call_A").audio_path.unlink()
     prepared.finalize()
 
@@ -503,7 +503,7 @@ def test_prepared_version_rebases_original_reference(tmp_path):
         source_catalog={"catalog_id": "one", "relative_path": "../../original"},
         preparation_config={"sample_rate": 16000},
     )
-    prepared.add_call(call(write_wav(tmp_path / "b.wav")))
+    prepared.add_call(call(write_wav(tmp_path / "b.wav", sr=16000, subtype="FLOAT")))
     prepared.finalize()
     next_prep = prepared.new_version("prep2", tmp_path / "new" / "versions" / "prepared")
     next_prep.validate()

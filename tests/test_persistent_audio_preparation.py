@@ -421,3 +421,42 @@ def test_prepared_catalog_versioning_without_original(tmp_path):
     # Source verification must still report the missing original.
     with pytest.raises(FileNotFoundError):
         loaded.verify_source_catalog()
+
+
+def test_prepared_version_rejects_incompatible_wav(tmp_path):
+    """Reject incompatible WAV files in a prepared catalog version."""
+    source = tmp_path / "source.wav"
+    sf.write(source, np.full(8000, 0.05), 8000, subtype="FLOAT")
+
+    original = CallCatalog("original", tmp_path / "original")
+    original.add_call(
+        Call("call_a", source, species="Parus major")
+    )
+    original.finalize()
+
+    prepared = prepare_catalog(
+        original,
+        output_dir=tmp_path / "prepared",
+        catalog_id="prepared",
+        sample_rate=16000,
+        normalization="global_rms",
+    )
+
+    versioned = prepared.new_version(
+        "prepared_v2", tmp_path / "prepared_v2"
+    )
+
+    incompatible = tmp_path / "incompatible.wav"
+    sf.write(
+        incompatible,
+        np.full(8000, 0.1),
+        8000,
+        subtype="PCM_16",
+    )
+
+    versioned.add_call(
+        Call("call_b", incompatible, species="Parus major")
+    )
+
+    with pytest.raises(ValueError, match="Prepared WAV"):
+        versioned.finalize()

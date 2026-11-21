@@ -356,8 +356,25 @@ class CallCatalog:
             if not self._legacy:
                 if not isinstance(call.species, str) or not call.species.strip():
                     raise ValueError(f"Missing species for {call.call_id}")
-                if sf.info(call.audio_path).channels != 1:
+                info = sf.info(call.audio_path)
+
+                if info.channels != 1:
                     raise ValueError(f"Catalog WAV must be mono: {call.call_id}")
+
+                if self.catalog_type == "prepared":
+                    expected_rate = self.preparation_config.get("sample_rate")
+
+                    if (
+                        info.format != "WAV"
+                        or info.subtype != "FLOAT"
+                        or info.samplerate != expected_rate
+                    ):
+                        raise ValueError(
+                            f"Prepared WAV format mismatch for {call.call_id}: "
+                            f"expected FLOAT WAV at {expected_rate} Hz; "
+                            f"got {info.subtype} at {info.samplerate} Hz"
+                        )
+
                 if call.individual_id is None or call.individual_id_origin not in ("provided", "generated"):
                     raise ValueError(f"Unresolved individual identity for {call.call_id}")
                 previous = identities.get(call.individual_id)
