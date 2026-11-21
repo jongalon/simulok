@@ -4,8 +4,18 @@
 import math
 import numpy as np
 import warnings
+import copy
+import os
+import re
+import shutil
+import tempfile
+from pathlib import Path
 from math import gcd
 from scipy.signal import resample_poly
+
+import soundfile as sf
+
+from simulok.call import Call
 from simulok.call_catalog import CallCatalog
 
 
@@ -168,121 +178,299 @@ def normalize_audio(audio, original_level, target_level):
 
 
 
+
 def prepare_catalog(
     catalog,
+    output_dir,
+    catalog_id,
     sample_rate=192000,
     normalization="active_rms",
     target_strategy="fixed",
     target_level=0.1,
 ):
-    """Prepare all catalog vocalizations for acoustic simulation.
+    """Create a persistent, reusable catalog of prepared mono WAV files.
 
-    Resample and normalize each signal without modifying source WAV files.
+    Process one vocalization at a time. Statistical target strategies use
+    a measurement pass followed by a processing and persistence pass.
 
-    Returns
-    -------
-    dict
-        Dictionary indexed by call_id containing prepared float32 audio,
-        sample rate, measurement method, amplitude levels, normalization
-        factor, and active intervals.
+    The source catalog remains unchanged. Results are published only
+    after successful validation and finalization.
     """
     if not isinstance(catalog, CallCatalog):
         raise TypeError("catalog must be a CallCatalog")
 
-    valid_methods = {"active_rms", "global_rms", "peak"}
-    if normalization not in valid_methods:
+    if catalog.catalog_type != "original":
+        raise ValueError("Input catalog must be original")
+
+    if catalog.status != "finalized" or catalog.schema_version != 1:
+        raise ValueError("Input catalog must be a finalized schema-v1 catalog")
+
+    if normalization not in {"active_rms", "global_rms", "peak"}:
         raise ValueError(f"Invalid normalization method: {normalization}")
 
     call_ids = catalog.list_calls()
     if not call_ids:
         raise ValueError("Cannot prepare an empty catalog")
 
-    # First pass: resample and measure every vocalization.
-    prepared = {}
-    levels = []
+    destination = Path(output_dir).resolve()
 
-    for call_id in call_ids:
-        call = catalog.get_call(call_id)
+    if destination.exists():
+        raise FileExistsError(f"Output catalog already exists: {destination}")
+
+    if destination.is_relative_to(catalog.catalog_path):
+        raise ValueError("Output catalog cannot be inside the source catalog")
+
+    catalog.validate()
+
+    def load_and_measure(call):
+        """Load, resample, and measure one vocalization."""
         audio, source_rate = call.load_audio()
-
         audio = resample_audio(audio, source_rate, sample_rate)
 
         method = normalization
-        intervals = call.active_intervals
+        if method == "active_rms" and not call.active_intervals:
+            method = "global_rms"
 
-        if normalization == "active_rms":
-            if not intervals:
-                method = "global_rms"
+        if method == "active_rms":
+            level = calculate_rms(
+                audio, sample_rate, call.active_intervals
+            )
+        elif method == "global_rms":
+            level = calculate_rms(audio)
+        else:
+            level = calculate_peak(audio)
+
+        if not np.isfinite(level) or level <= 0:
+            raise ValueError(
+                f"{call.call_id}: measured amplitude must be positive"
+            )
+
+        return audio, source_rate, method, level
+
+    def safe_name(value):
+        """Create a portable filename component from catalog metadata."""
+        component = re.sub(
+            r"[^A-Za-z0-9_-]+", "_", str(value)
+        ).strip("_-")
+        return component or "unknown"
+
+    # Statistical strategies require a preliminary measurement pass.
+    if target_strategy == "fixed":
+        target = calculate_target_level(
+            [], strategy="fixed", target_level=target_level
+        )
+    else:
+        levels = []
+        for call_id in call_ids:
+            call = catalog.get_call(call_id)
+            audio, _, _, level = load_and_measure(call)
+            levels.append(level)
+            del audio
+
+        target = calculate_target_level(
+            levels,
+            strategy=target_strategy,
+            target_level=target_level,
+        )
+
+    destination.parent.mkdir(parents=True, exist_ok=True)
+
+    staging = Path(
+        tempfile.mkdtemp(
+            prefix=f".{destination.name}.tmp-",
+            dir=destination.parent,
+        )
+    )
+
+    published = False
+
+    try:
+        source_reference = {
+            "catalog_id": catalog.catalog_id,
+            "relative_path": Path(
+                os.path.relpath(catalog.catalog_path, destination)
+            ).as_posix(),
+        }
+
+        preparation_config = {
+            "sample_rate": int(sample_rate),
+            "normalization": normalization,
+            "target_strategy": target_strategy,
+            "target_level": float(target),
+        }
+
+        prepared = CallCatalog(
+            catalog_id=catalog_id,
+            catalog_path=staging,
+            catalog_type="prepared",
+            source_catalog=source_reference,
+            preparation_config=preparation_config,
+        )
+
+        work_dir = staging / ".work"
+        work_dir.mkdir()
+
+        counters = {}
+        filenames = set()
+        filenames_by_call = {}
+
+        for call_id in call_ids:
+            call = catalog.get_call(call_id)
+
+            audio, source_rate, method, level = load_and_measure(call)
+
+            if normalization == "active_rms" and method == "global_rms":
                 warnings.warn(
                     f"{call_id}: no active intervals; using global RMS",
                     RuntimeWarning,
                     stacklevel=2,
                 )
 
-        if method == "active_rms":
-            level = calculate_rms(audio, sample_rate, intervals)
-        elif method == "global_rms":
-            level = calculate_rms(audio)
+            if level < 1e-6:
+                warnings.warn(
+                    f"{call_id}: very low amplitude ({level:.3e})",
+                    RuntimeWarning,
+                    stacklevel=2,
+                )
+
+            normalized, factor = normalize_audio(
+                audio,
+                original_level=level,
+                target_level=target,
+            )
+
+            normalized = normalized.astype(np.float32)
+
+            if not np.isfinite(normalized).all():
+                raise ValueError(
+                    f"{call_id}: float32 conversion produced non-finite values"
+                )
+
+            if calculate_peak(normalized) > 1:
+                warnings.warn(
+                    f"{call_id}: normalized peak exceeds 1",
+                    RuntimeWarning,
+                    stacklevel=2,
+                )
+
+            identity_key = (call.species, call.individual_id)
+            counters[identity_key] = counters.get(identity_key, 0) + 1
+
+            filename = (
+                f"{safe_name(call.species)}_"
+                f"{safe_name(call.individual_id)}_"
+                f"call{counters[identity_key]:03d}.wav"
+            )
+
+            if filename.lower() in filenames:
+                raise ValueError(
+                    f"Duplicate prepared filename: {filename}"
+                )
+
+            filenames.add(filename.lower())
+            filenames_by_call[call_id] = filename
+
+            metadata = copy.deepcopy(call.metadata or {})
+            metadata["preparation"] = {
+                "source_catalog_id": catalog.catalog_id,
+                "source_call_id": call_id,
+                "source_sample_rate": int(source_rate),
+                "sample_rate": int(sample_rate),
+                "measurement_method": method,
+                "original_level": float(level),
+                "target_level": float(target),
+                "normalization_factor": float(factor),
+            }
+
+            provenance = copy.deepcopy(call.provenance or {})
+
+            if "catalog_ingestion" in provenance:
+                provenance["source_catalog_ingestion"] = (
+                    provenance.pop("catalog_ingestion")
+                )
+
+            provenance["preparation_source"] = {
+                "catalog_id": catalog.catalog_id,
+                "call_id": call_id,
+                "audio_filename": call.audio_path.name,
+            }
+
+            temporary_wav = work_dir / "current.wav"
+
+            try:
+                sf.write(
+                    temporary_wav,
+                    normalized,
+                    sample_rate,
+                    format="WAV",
+                    subtype="FLOAT",
+                )
+
+                prepared.add_call(
+                    Call(
+                        call_id=call.call_id,
+                        audio_path=temporary_wav,
+                        species=call.species,
+                        individual_id=call.individual_id,
+                        individual_id_origin=call.individual_id_origin,
+                        source_recording_id=call.source_recording_id,
+                        active_intervals=call.active_intervals,
+                        provenance=provenance,
+                        metadata=metadata,
+                    ),
+                    filename=filename,
+                )
+            finally:
+                temporary_wav.unlink(missing_ok=True)
+
+            stored = prepared.get_call(call_id)
+            info = sf.info(stored.audio_path)
+
+            if (
+                info.channels != 1
+                or info.samplerate != sample_rate
+                or info.subtype != "FLOAT"
+            ):
+                raise ValueError(
+                    f"{call_id}: invalid prepared WAV format"
+                )
+
+            del audio, normalized
+
+        # Preserve existing annotations without creating empty files.
+        for annotation_id, annotation_path in catalog._annotations.items():
+            annotation_filename = None
+
+            if annotation_id in filenames_by_call:
+                stem = Path(filenames_by_call[annotation_id]).stem
+                annotation_filename = f"{stem}{annotation_path.suffix}"
+
+            prepared.add_annotation(
+                annotation_id,
+                annotation_path,
+                filename=annotation_filename,
+            )
+
+        work_dir.rmdir()
+
+        prepared.finalize()
+
+        if destination.exists():
+            raise FileExistsError(
+                f"Output catalog already exists: {destination}"
+            )
+
+        staging.rename(destination)
+        published = True
+
+        result = CallCatalog.load(destination)
+        result.validate()
+
+        return result
+
+    except Exception:
+        if published:
+            shutil.rmtree(destination, ignore_errors=True)
         else:
-            level = calculate_peak(audio)
-
-        if level == 0:
-            raise ValueError(
-                f"{call_id}: measured amplitude is zero"
-            )
-
-        if level < 1e-6:
-            warnings.warn(
-                f"{call_id}: very low amplitude ({level:.3e})",
-                RuntimeWarning,
-                stacklevel=2,
-            )
-
-        prepared[call_id] = {
-            "audio": audio,
-            "sample_rate": int(sample_rate),
-            "measurement_method": method,
-            "original_level": level,
-            "target_level": None,
-            "normalization_factor": None,
-            "active_intervals": (
-                list(intervals) if intervals else None
-            ),
-        }
-
-        levels.append(level)
-
-    # Calculate one shared target from the measured catalog levels.
-    target = calculate_target_level(
-        levels,
-        strategy=target_strategy,
-        target_level=target_level,
-    )
-
-    # Second pass: normalize every vocalization.
-    for call_id, record in prepared.items():
-        audio, factor = normalize_audio(
-            record["audio"],
-            original_level=record["original_level"],
-            target_level=target,
-        )
-
-        audio = audio.astype(np.float32)
-
-        if not np.isfinite(audio).all():
-            raise ValueError(
-                f"{call_id}: float32 conversion produced non-finite values"
-            )
-
-        if calculate_peak(audio) > 1:
-            warnings.warn(
-                f"{call_id}: normalized peak exceeds 1",
-                RuntimeWarning,
-                stacklevel=2,
-            )
-
-        record["audio"] = audio
-        record["target_level"] = target
-        record["normalization_factor"] = factor
-
-    return prepared
+            shutil.rmtree(staging, ignore_errors=True)
+        raise

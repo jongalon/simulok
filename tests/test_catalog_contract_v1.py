@@ -17,12 +17,12 @@ from simulok.audio_preparation import prepare_catalog
 SPECIES = "Athene noctua"
 
 
-def write_wav(path, *, stereo=False, sr=8000):
+def write_wav(path, *, stereo=False, sr=8000, subtype="PCM_16"):
     t = np.arange(sr, dtype=float) / sr
     first = 0.1 * np.sin(2 * np.pi * 600 * t)
     second = -0.2 * np.cos(2 * np.pi * 300 * t)
     samples = np.column_stack((first, second)) if stereo else first
-    sf.write(path, samples, sr, subtype="PCM_16")
+    sf.write(path, samples, sr, subtype=subtype)
     return path
 
 
@@ -194,7 +194,7 @@ def test_draft_save_load_and_finalize(tmp_path):
     assert CallCatalog.load(tmp_path / "draft").status == "finalized"
 
 
-def test_prepared_catalog_needs_existing_finalized_original(tmp_path):
+def test_prepared_catalog_loads_without_source_metadata(tmp_path):
     original = CallCatalog("original", tmp_path / "original")
     original.add_call(call(write_wav(tmp_path / "a.wav")))
     original.finalize()
@@ -203,15 +203,18 @@ def test_prepared_catalog_needs_existing_finalized_original(tmp_path):
         source_catalog={"catalog_id": "original", "relative_path": "../original"},
         preparation_config={"sample_rate": 192000, "normalization": "active_rms"},
     )
-    prepared.add_call(call(write_wav(tmp_path / "b.wav")))
+    prepared.add_call(call(write_wav(tmp_path / "b.wav", sr=192000, subtype="FLOAT")))
     prepared.finalize()
     loaded = CallCatalog.load(tmp_path / "prepared")
     assert loaded.source_catalog["catalog_id"] == "original"
     assert loaded.preparation_config["sample_rate"] == 192000
     # Move the source catalog alone: the prepared reference is no longer valid.
     (tmp_path / "original" / "catalog.json").rename(tmp_path / "hidden.json")
-    with pytest.raises(FileNotFoundError):
-        CallCatalog.load(tmp_path / "prepared")
+    loaded = CallCatalog.load(tmp_path / "prepared")
+    loaded.validate()
+
+    with pytest.raises(FileNotFoundError, match="Source catalog metadata missing"):
+        loaded.verify_source_catalog()
 
 
 def test_legacy_load_read_only_with_missing_species(tmp_path):
@@ -318,14 +321,45 @@ def test_legacy_schema_stereo_load_for_migration_review(tmp_path):
     assert loaded.get_call("a").load_audio()[0].ndim == 2
 
 
+
 def test_preparation_on_new_original_catalog(tmp_path):
-    c = CallCatalog("one", tmp_path / "catalog")
-    c.add_call(call(write_wav(tmp_path / "a.wav", stereo=True)))
-    c.finalize()
-    result = prepare_catalog(c, sample_rate=16000)
-    assert result["call_A"]["audio"].ndim == 1
-    assert result["call_A"]["sample_rate"] == 16000
-    assert result["call_A"]["audio"].dtype == np.float32
+    """Verify stereo ingestion and persistent mono preparation."""
+    source = write_wav(tmp_path / "a.wav", stereo=True)
+
+    original = CallCatalog("one", tmp_path / "catalog")
+    original.add_call(call(source))
+    original.finalize()
+
+    # Stereo input must become mono during catalog ingestion.
+    original_call = original.get_call("call_A")
+    assert sf.info(original_call.audio_path).channels == 1
+    assert (
+        original_call.provenance["catalog_ingestion"]["selected_channel"]
+        == 0
+    )
+
+    prepared = prepare_catalog(
+        original,
+        output_dir=tmp_path / "prepared",
+        catalog_id="prepared",
+        sample_rate=16000,
+    )
+
+    loaded = CallCatalog.load(prepared.catalog_path)
+    loaded.validate()
+
+    stored = loaded.get_call("call_A")
+    audio, sample_rate = stored.load_audio()
+
+    assert audio.ndim == 1
+    assert sample_rate == 16000
+    assert sf.info(stored.audio_path).subtype == "FLOAT"
+    assert stored.species == original_call.species
+    assert stored.individual_id == original_call.individual_id
+    assert stored.active_intervals == original_call.active_intervals
+
+    original.validate()
+
 
 
 def test_provisional_identity_cannot_be_silently_grouped(tmp_path):
@@ -372,9 +406,11 @@ def test_prepared_source_reference_rejects_wrong_catalog_id(tmp_path):
         source_catalog={"catalog_id": "not_one", "relative_path": "../one"},
         preparation_config={"sample_rate": 16000},
     )
-    prepared.add_call(call(write_wav(tmp_path / "b.wav")))
+    prepared.add_call(call(write_wav(tmp_path / "b.wav", sr=16000, subtype="FLOAT")))
+    prepared.finalize()
+
     with pytest.raises(ValueError, match="does not match"):
-        prepared.finalize()
+        prepared.verify_source_catalog()
 
 
 def test_loading_unknown_schema_version_rejected(tmp_path):
@@ -450,10 +486,12 @@ def test_prepared_reference_fails_if_source_audio_missing(tmp_path):
         source_catalog={"catalog_id": "one", "relative_path": "../one"},
         preparation_config={"sample_rate": 192000},
     )
-    prepared.add_call(call(write_wav(tmp_path / "b.wav")))
+    prepared.add_call(call(write_wav(tmp_path / "b.wav", sr=192000, subtype="FLOAT")))
     original.get_call("call_A").audio_path.unlink()
+    prepared.finalize()
+
     with pytest.raises(FileNotFoundError, match="Audio file not found"):
-        prepared.finalize()
+        prepared.verify_source_catalog()
 
 
 def test_prepared_version_rebases_original_reference(tmp_path):
@@ -465,7 +503,7 @@ def test_prepared_version_rebases_original_reference(tmp_path):
         source_catalog={"catalog_id": "one", "relative_path": "../../original"},
         preparation_config={"sample_rate": 16000},
     )
-    prepared.add_call(call(write_wav(tmp_path / "b.wav")))
+    prepared.add_call(call(write_wav(tmp_path / "b.wav", sr=16000, subtype="FLOAT")))
     prepared.finalize()
     next_prep = prepared.new_version("prep2", tmp_path / "new" / "versions" / "prepared")
     next_prep.validate()

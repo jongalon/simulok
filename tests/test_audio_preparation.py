@@ -316,129 +316,326 @@ def example_catalog(tmp_path):
                 active_intervals=intervals,
              species="Parus major")
         )
+    catalog.finalize()
 
     return catalog
 
 
-def test_prepare_catalog_fixed(example_catalog):
-    """Verify fixed-target preparation of all catalog calls."""
+def test_prepare_catalog_fixed(example_catalog, tmp_path):
+    """Verify fixed-target preparation and persistent WAV files."""
     with pytest.warns(RuntimeWarning, match="call_002"):
-        result = prepare_catalog(
+        prepared = prepare_catalog(
             example_catalog,
+            output_dir=tmp_path / "prepared",
+            catalog_id="prepared",
             sample_rate=8000,
             target_level=0.1,
         )
 
-    assert set(result) == {"call_001", "call_002"}
+    assert isinstance(prepared, CallCatalog)
+    assert prepared.catalog_type == "prepared"
+    assert prepared.status == "finalized"
+    assert set(prepared.list_calls()) == {"call_001", "call_002"}
 
-    for record in result.values():
-        assert record["audio"].dtype == np.float32
-        assert record["sample_rate"] == 8000
-        assert record["target_level"] == pytest.approx(0.1)
-        assert calculate_rms(record["audio"]) == pytest.approx(
+    for call_id in prepared.list_calls():
+        stored = prepared.get_call(call_id)
+        audio, sample_rate = stored.load_audio()
+        metadata = stored.metadata["preparation"]
+
+        assert sample_rate == 8000
+        assert sf.info(stored.audio_path).subtype == "FLOAT"
+        assert metadata["target_level"] == pytest.approx(0.1)
+        assert calculate_rms(audio) == pytest.approx(
             0.1, abs=1e-6
         )
 
 
-def test_prepare_catalog_active_rms_fallback(example_catalog):
+
+def test_prepare_catalog_active_rms_fallback(example_catalog, tmp_path):
+    """Verify fallback to global RMS when active intervals are missing."""
     with pytest.warns(RuntimeWarning, match="call_002"):
-        result = prepare_catalog(
+        prepared = prepare_catalog(
             example_catalog,
+            output_dir=tmp_path / "prepared",
+            catalog_id="prepared",
             sample_rate=8000,
         )
 
-    assert result["call_001"]["measurement_method"] == "active_rms"
-    assert result["call_002"]["measurement_method"] == "global_rms"
-    assert result["call_001"]["active_intervals"] == [(0.0, 0.5)]
-    assert result["call_002"]["active_intervals"] is None
+    first = prepared.get_call("call_001")
+    second = prepared.get_call("call_002")
+
+    assert first.metadata["preparation"]["measurement_method"] == "active_rms"
+    assert second.metadata["preparation"]["measurement_method"] == "global_rms"
+
+    assert first.active_intervals == [(0.0, 0.5)]
+    assert second.active_intervals is None
+
+    # Verify that the effective methods survive persistence.
+    loaded = CallCatalog.load(prepared.catalog_path)
+    loaded.validate()
+
+    assert (
+        loaded.get_call("call_001").metadata["preparation"]["measurement_method"]
+        == "active_rms"
+    )
+    assert (
+        loaded.get_call("call_002").metadata["preparation"]["measurement_method"]
+        == "global_rms"
+    )
 
 
-def test_prepare_catalog_mean_target(example_catalog):
+
+
+def test_prepare_catalog_mean_target(example_catalog, tmp_path):
+    """Verify mean-target normalization and persistent results."""
     with pytest.warns(RuntimeWarning, match="call_002"):
-        result = prepare_catalog(
+        prepared = prepare_catalog(
             example_catalog,
+            output_dir=tmp_path / "prepared",
+            catalog_id="prepared",
             sample_rate=8000,
             target_strategy="mean",
         )
 
     expected = np.mean([0.02, 0.04])
 
-    for record in result.values():
-        assert record["target_level"] == pytest.approx(
+    assert prepared.catalog_type == "prepared"
+    assert prepared.status == "finalized"
+    assert prepared.preparation_config["target_strategy"] == "mean"
+    assert prepared.preparation_config["target_level"] == pytest.approx(
+        expected, abs=1e-7
+    )
+
+    loaded = CallCatalog.load(prepared.catalog_path)
+    loaded.validate()
+
+    for call_id in loaded.list_calls():
+        stored = loaded.get_call(call_id)
+        audio, sample_rate = stored.load_audio()
+        metadata = stored.metadata["preparation"]
+
+        assert sample_rate == 8000
+        assert metadata["target_level"] == pytest.approx(
             expected, abs=1e-7
         )
-        assert calculate_rms(record["audio"]) == pytest.approx(
+        assert calculate_rms(audio) == pytest.approx(
             expected, abs=1e-6
         )
 
 
-def test_prepare_catalog_peak(example_catalog):
-    result = prepare_catalog(
+
+
+def test_prepare_catalog_peak(example_catalog, tmp_path):
+    """Verify peak normalization in persisted WAV files."""
+    prepared = prepare_catalog(
         example_catalog,
+        output_dir=tmp_path / "prepared",
+        catalog_id="prepared",
         sample_rate=8000,
         normalization="peak",
         target_level=0.5,
     )
 
-    for record in result.values():
-        assert record["measurement_method"] == "peak"
-        assert calculate_peak(record["audio"]) == pytest.approx(
+    assert prepared.catalog_type == "prepared"
+    assert prepared.status == "finalized"
+    assert prepared.preparation_config["normalization"] == "peak"
+
+    loaded = CallCatalog.load(prepared.catalog_path)
+    loaded.validate()
+
+    for call_id in loaded.list_calls():
+        stored = loaded.get_call(call_id)
+        audio, sample_rate = stored.load_audio()
+        metadata = stored.metadata["preparation"]
+
+        assert sample_rate == 8000
+        assert sf.info(stored.audio_path).subtype == "FLOAT"
+        assert metadata["measurement_method"] == "peak"
+        assert metadata["target_level"] == pytest.approx(0.5)
+        assert calculate_peak(audio) == pytest.approx(
             0.5, abs=1e-6
         )
 
 
-def test_prepare_catalog_preserves_wav(example_catalog):
-    call = example_catalog.get_call("call_001")
-    original_bytes = call.audio_path.read_bytes()
+
+
+def test_prepare_catalog_preserves_wav(example_catalog, tmp_path):
+    """Verify that preparation does not modify original WAV files."""
+    original_bytes = {
+        call_id: example_catalog.get_call(call_id).audio_path.read_bytes()
+        for call_id in example_catalog.list_calls()
+    }
 
     with pytest.warns(RuntimeWarning, match="call_002"):
-        prepare_catalog(example_catalog, sample_rate=16000)
+        prepared = prepare_catalog(
+            example_catalog,
+            output_dir=tmp_path / "prepared",
+            catalog_id="prepared",
+            sample_rate=16000,
+        )
 
-    assert call.audio_path.read_bytes() == original_bytes
+    assert prepared.status == "finalized"
+
+    for call_id, expected_bytes in original_bytes.items():
+        original_call = example_catalog.get_call(call_id)
+        prepared_call = prepared.get_call(call_id)
+
+        assert original_call.audio_path.read_bytes() == expected_bytes
+        assert prepared_call.audio_path != original_call.audio_path
+        assert prepared_call.audio_path.is_file()
+
+    example_catalog.validate()
+    prepared.validate()
+
+
 
 
 def test_prepare_catalog_rejects_silence(tmp_path):
+    """Reject silent vocalizations without creating incomplete catalogs."""
     path = tmp_path / "silent.wav"
     sf.write(path, np.zeros(8000), 8000, subtype="FLOAT")
 
     catalog = CallCatalog("silent_catalog", tmp_path / "catalog")
-    catalog.add_call(Call("silent_call", path, species="Parus major"))
+    catalog.add_call(
+        Call("silent_call", path, species="Parus major")
+    )
+    catalog.finalize()
 
-    with pytest.warns(RuntimeWarning, match="silent_call"):
-        with pytest.raises(ValueError, match="silent_call"):
-            prepare_catalog(catalog, sample_rate=8000)
+    destination = tmp_path / "prepared"
+
+    with pytest.raises(
+        ValueError,
+        match="silent_call: measured amplitude must be positive",
+    ):
+        prepare_catalog(
+            catalog,
+            output_dir=destination,
+            catalog_id="prepared",
+            sample_rate=8000,
+        )
+
+    assert not destination.exists()
+    assert not list(tmp_path.glob(".prepared.tmp-*"))
+    assert np.all(sf.read(path)[0] == 0)
+
+    catalog.validate()
+
+
 
 
 def test_prepare_catalog_warns_low_amplitude(tmp_path):
+    """Warn about weak signals while preserving valid preparation."""
     path = tmp_path / "weak.wav"
-    sf.write(path, np.full(8000, 1e-7), 8000, subtype="FLOAT")
+    sf.write(
+        path,
+        np.full(8000, 1e-7),
+        8000,
+        subtype="FLOAT",
+    )
 
     catalog = CallCatalog("weak_catalog", tmp_path / "catalog")
-    catalog.add_call(Call("weak_call", path, species="Parus major"))
+    catalog.add_call(
+        Call("weak_call", path, species="Parus major")
+    )
+    catalog.finalize()
 
     with pytest.warns(RuntimeWarning) as captured:
-        result = prepare_catalog(catalog, sample_rate=8000)
+        prepared = prepare_catalog(
+            catalog,
+            output_dir=tmp_path / "prepared",
+            catalog_id="prepared",
+            sample_rate=8000,
+        )
 
     messages = [str(w.message) for w in captured]
+
     assert any("very low amplitude" in m for m in messages)
-    assert result["weak_call"]["audio"].dtype == np.float32
+    assert any("using global RMS" in m for m in messages)
+
+    loaded = CallCatalog.load(prepared.catalog_path)
+    loaded.validate()
+
+    stored = loaded.get_call("weak_call")
+    audio, sample_rate = stored.load_audio()
+    metadata = stored.metadata["preparation"]
+
+    assert sample_rate == 8000
+    assert sf.info(stored.audio_path).subtype == "FLOAT"
+    assert metadata["measurement_method"] == "global_rms"
+    assert metadata["original_level"] == pytest.approx(1e-7)
+    assert calculate_rms(audio) == pytest.approx(0.1, abs=1e-6)
 
 
-def test_prepare_catalog_warns_excessive_peak(example_catalog):
-    with pytest.warns(RuntimeWarning, match="normalized peak exceeds 1"):
-        result = prepare_catalog(
-            example_catalog,
+
+
+def test_prepare_catalog_warns_excessive_peak(tmp_path):
+    """Warn about peaks above one without clipping FLOAT audio."""
+    path = tmp_path / "source.wav"
+    sf.write(
+        path,
+        np.full(8000, 0.4),
+        8000,
+        subtype="FLOAT",
+    )
+
+    catalog = CallCatalog("original", tmp_path / "original")
+    catalog.add_call(
+        Call("call_001", path, species="Parus major")
+    )
+    catalog.finalize()
+
+    with pytest.warns(
+        RuntimeWarning,
+        match="normalized peak exceeds 1",
+    ):
+        prepared = prepare_catalog(
+            catalog,
+            output_dir=tmp_path / "prepared",
+            catalog_id="prepared",
             sample_rate=8000,
             normalization="peak",
             target_level=1.5,
         )
 
-    for record in result.values():
-        assert calculate_peak(record["audio"]) > 1
+    loaded = CallCatalog.load(prepared.catalog_path)
+    loaded.validate()
+
+    stored = loaded.get_call("call_001")
+    audio, sample_rate = stored.load_audio()
+
+    assert sample_rate == 8000
+    assert sf.info(stored.audio_path).subtype == "FLOAT"
+    assert calculate_peak(audio) == pytest.approx(1.5, abs=1e-6)
+
+    metadata = stored.metadata["preparation"]
+    assert metadata["measurement_method"] == "peak"
+    assert metadata["target_level"] == pytest.approx(1.5)
+
+    # The original audio must remain unchanged.
+    original_audio, _ = catalog.get_call("call_001").load_audio()
+    assert calculate_peak(original_audio) == pytest.approx(
+        0.4, abs=1e-6
+    )
+
 
 
 def test_prepare_catalog_rejects_empty_catalog(tmp_path):
-    catalog = CallCatalog("empty", tmp_path / "empty")
+    """Reject empty catalogs without producing prepared output."""
+    catalog = CallCatalog("empty", tmp_path / "original")
 
+    # Empty catalogs cannot be finalized.
     with pytest.raises(ValueError, match="empty catalog"):
-        prepare_catalog(catalog)
+        catalog.finalize()
+
+    destination = tmp_path / "prepared"
+
+    # Preparation requires a finalized original catalog.
+    with pytest.raises((ValueError, RuntimeError)):
+        prepare_catalog(
+            catalog,
+            output_dir=destination,
+            catalog_id="prepared",
+        )
+
+    assert not destination.exists()
+    assert not list(tmp_path.glob(".prepared.tmp-*"))
