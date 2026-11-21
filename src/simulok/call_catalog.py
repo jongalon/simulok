@@ -260,6 +260,25 @@ class CallCatalog:
     def list_calls(self):
         return list(self._calls)
 
+    def list_individuals(self):
+        """Return individual IDs mapped to species in deterministic order.
+
+        Individuals with multiple calls appear only once. Inconsistent catalog
+        identities are rejected rather than silently choosing a species.
+        """
+        individuals = {}
+        for call in self._calls.values():
+            individual_id = call.individual_id
+            species = call.species
+            if not isinstance(individual_id, str) or not individual_id.strip():
+                raise ValueError(f"Missing individual ID for {call.call_id}")
+            if not isinstance(species, str) or not species.strip():
+                raise ValueError(f"Missing species for {call.call_id}")
+            if individual_id in individuals and individuals[individual_id] != species:
+                raise ValueError(f"Individual {individual_id} spans multiple species")
+            individuals[individual_id] = species
+        return {individual_id: individuals[individual_id] for individual_id in sorted(individuals)}
+
     def add_annotation(self, annotation_id, annotation_path, *, filename=None):
         """Copy an external annotation into the draft catalog."""
         self._assert_writable()
