@@ -213,7 +213,7 @@ def plot_geometry(
                     linestyle="None",
                     marker="^",
                     color=source_color,
-                    label="Sources",
+                    label="Source positions",
                 ),
             ]
 

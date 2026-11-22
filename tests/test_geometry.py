@@ -210,7 +210,7 @@ def test_plot_sources_inside_array():
 
         legend = ax.get_legend()
         assert legend is not None
-        assert {text.get_text() for text in legend.get_texts()} == {"Recorders","Sources",}
+        assert {text.get_text() for text in legend.get_texts()} == {"Recorders","Source positions",}
         assert ax.get_aspect() == 1.0
     finally:
         plt.close(fig)
