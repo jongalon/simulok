@@ -1,5 +1,7 @@
-"""Tests for stationary acoustic event generation and validation."""
+"""Tests for acoustic events linked to catalog individuals and sources."""
 
+from copy import deepcopy
+from typing import Any, cast
 
 import numpy as np
 import pytest
@@ -8,236 +10,247 @@ import soundfile as sf
 from simulok.call import Call
 from simulok.call_catalog import CallCatalog
 from simulok.events import generate_events, validate_events
-from typing import Any, cast
+from simulok.sources import build_sources
 
 
 @pytest.fixture
 def catalog(tmp_path):
-    """Build a small real CallCatalog without external audio dependencies."""
-    result = CallCatalog("test_catalog", tmp_path / "catalog")
-    for index in range(1, 4):
-        path = tmp_path / f"call_{index:03d}.wav"
-        sf.write(path, np.zeros(160, dtype=np.float32), 16000)
-        result.add_call(Call(f"call_{index:03d}", path, species="Test bird"))
-    return result
+    """A finalized prepared catalog with multiple calls per individual."""
+    result = CallCatalog(
+        "event_test", tmp_path / "prepared", catalog_type="prepared",
+        source_catalog={"catalog_id": "original", "relative_path": "../original"},
+        preparation_config={"sample_rate": 16000},
+    )
+    for call_id, individual_id, species in (
+        ("c03", "owl_12", "Athene noctua"),
+        ("c01", "owl_07", "Athene noctua"),
+        ("c02", "owl_07", "Athene noctua"),
+        ("c04", "tit_01", "Parus major"),
+    ):
+        path = tmp_path / f"{call_id}.wav"
+        sf.write(path, np.zeros(160, dtype=np.float32), 16000, subtype="FLOAT")
+        result.add_call(Call(call_id, path, species=species, individual_id=individual_id))
+    result.finalize()
+    return CallCatalog.load(result.catalog_path)
+
+
+@pytest.fixture
+def sources(catalog):
+    return build_sources(
+        catalog, individuals=["owl_07", "tit_01"],
+        source_ids={"owl_07": "buho_norte"},
+    )
 
 
 @pytest.fixture
 def positions():
     return {
-        "P001": (0.0, 0.0),
-        "P002": (10.0, 0.0),
-        "P003": (20.0, 0.0),
-        "P004": (30.0, 0.0),
-        "P005": (40.0, 0.0),
+        "west": (-10.0, 0.0),
+        "north": (0.0, 10.0),
+        "east": (10.0, 0.0),
     }
 
 
-def test_factorial_counts_and_order(catalog, positions):
-    events = generate_events(catalog, positions)
-    assert len(events) == 15
+def test_default_generates_only_selected_individual_calls(catalog, sources, positions):
+    events = generate_events(catalog, sources, positions)
+    assert len(events) == 9
     assert events[0] == {
-        "event_id": "E001", "call_id": "call_001", "position_id": "P001"
+        "event_id": "E001", "source_id": "buho_norte",
+        "call_id": "c01", "position_id": "west",
     }
-    assert events[4]["position_id"] == "P005"
-    assert events[5] == {
-        "event_id": "E006", "call_id": "call_002", "position_id": "P001"
+    assert events[3] == {
+        "event_id": "E004", "source_id": "buho_norte",
+        "call_id": "c02", "position_id": "west",
     }
-    assert events[-1]["event_id"] == "E015"
-    assert len({(e["call_id"], e["position_id"]) for e in events}) == 15
+    assert events[6] == {
+        "event_id": "E007", "source_id": "tit_01",
+        "call_id": "c04", "position_id": "west",
+    }
+    assert "c03" not in {event["call_id"] for event in events}
+    assert validate_events(events, catalog, sources, positions) is None
 
 
-def test_select_call_ids_preserves_explicit_order(catalog, positions):
-    events = generate_events(catalog, positions, call_ids=["call_003", "call_001"])
-    assert len(events) == 10
-    assert [e["call_id"] for e in events] == ["call_003"] * 5 + ["call_001"] * 5
-
-
-def test_independent_sampled_positions(catalog, positions):
-    events = generate_events(catalog, positions, positions_per_call=2, seed=42)
-    assert len(events) == 6
-    for call_id in catalog.list_calls():
-        sampled = [e["position_id"] for e in events if e["call_id"] == call_id]
-        assert len(sampled) == len(set(sampled)) == 2
-        assert sampled == sorted(sampled, key=list(positions).index)
-
-
-def test_shared_sampled_positions(catalog, positions):
-    events = generate_events(
-        catalog, positions, positions_per_call=2, shared_positions=True, seed=42
-    )
-    groups = [
-        [e["position_id"] for e in events if e["call_id"] == call_id]
-        for call_id in catalog.list_calls()
+def test_explicit_selections_and_repetitions_preserve_order(catalog, sources, positions):
+    kwargs = {"call_ids": ["c04", "c02"], "position_ids": ["east", "west"],
+              "repetitions": 2}
+    events = generate_events(catalog, sources, positions, **kwargs)
+    assert len(events) == 8
+    assert [(e["source_id"], e["call_id"], e["position_id"]) for e in events] == [
+        ("tit_01", "c04", "east"), ("tit_01", "c04", "east"),
+        ("tit_01", "c04", "west"), ("tit_01", "c04", "west"),
+        ("buho_norte", "c02", "east"), ("buho_norte", "c02", "east"),
+        ("buho_norte", "c02", "west"), ("buho_norte", "c02", "west"),
     ]
-    assert groups[0] == groups[1] == groups[2]
-    assert len(groups[0]) == 2
+    assert [e["event_id"] for e in events] == [f"E{i:03d}" for i in range(1, 9)]
+    assert events == generate_events(catalog, sources, positions, **kwargs)
+    assert validate_events(events, catalog, sources, positions) is None
 
 
-def test_seed_reproducible(catalog, positions):
-    kwargs = {"positions_per_call": 2, "seed": 17}
-    assert generate_events(catalog, positions, **cast(Any, kwargs)) == generate_events(
-    catalog, positions, **cast(Any, kwargs)
-)
+def test_default_source_ids_are_valid(catalog, positions):
+    all_sources = build_sources(catalog)
+    events = generate_events(catalog, all_sources, positions)
+    assert len(events) == 12
+    assert events[0]["source_id"] == "owl_12"
+    assert validate_events(events, catalog, all_sources, positions) is None
 
 
-def test_shared_sample_reproducible(catalog, positions):
-    kwargs = {"positions_per_call": 3, "shared_positions": True, "seed": 17}
-    assert generate_events(catalog, positions, **kwargs) == generate_events(catalog, positions, **kwargs)
-
-
-def test_all_positions_with_explicit_count(catalog, positions):
-    events = generate_events(catalog, positions, positions_per_call=5, seed=12)
-    assert {(e["call_id"], e["position_id"]) for e in events} == {
-        (call_id, position_id)
-        for call_id in catalog.list_calls()
-        for position_id in positions
-    }
-
-
-def test_position_order_is_not_lexicographical(catalog):
-    positions = {"west": (-2.0, 0.0), "north": (0.0, 3.0), "east": (2.0, 0.0)}
-    events = generate_events(catalog, positions, call_ids=["call_001"])
-    assert [e["position_id"] for e in events] == list(positions)
-
-
-def test_event_id_width_over_999(catalog):
+def test_event_id_width_expands_after_999(catalog, sources):
     positions = {f"P{i:04d}": (float(i), 0.0) for i in range(1, 1001)}
-    events = generate_events(catalog, positions, call_ids=["call_001"])
+    events = generate_events(catalog, sources, positions, call_ids=["c01"])
     assert events[0]["event_id"] == "E0001"
     assert events[-1]["event_id"] == "E1000"
 
 
-def test_generation_output_is_valid(catalog, positions):
-    events = generate_events(catalog, positions, positions_per_call=3, seed=5)
-    assert validate_events(events, catalog, positions) is None
+def test_generation_does_not_modify_inputs(catalog, sources, positions):
+    original_sources = deepcopy(sources)
+    original_positions = deepcopy(positions)
+    calls = ["c04", "c01"]
+    selected_positions = ["north", "west"]
+    generate_events(catalog, sources, positions, calls, selected_positions, 2)
+    assert sources == original_sources
+    assert positions == original_positions
+    assert calls == ["c04", "c01"]
+    assert selected_positions == ["north", "west"]
 
 
-def test_generated_ids_unique(catalog, positions):
-    events = generate_events(catalog, positions)
-    assert len({e["event_id"] for e in events}) == len(events)
+def test_unselected_individual_call_is_rejected(catalog, sources, positions):
+    with pytest.raises(ValueError, match="no selected source"):
+        generate_events(catalog, sources, positions, call_ids=["c03"])
 
 
-@pytest.mark.parametrize("invalid", [[], ["call_001", "call_001"], ["unknown"]])
-def test_invalid_call_selection_values(catalog, positions, invalid):
-    with pytest.raises(ValueError):
-        generate_events(catalog, positions, call_ids=invalid)
-
-
-@pytest.mark.parametrize("invalid", ["call_001", [None], [123], [" "]])
-def test_invalid_call_selection_types(catalog, positions, invalid):
-    with pytest.raises(TypeError):
-        generate_events(catalog, positions, call_ids=cast(Any, invalid))
-
-
-@pytest.mark.parametrize("invalid", [0, -1, 6])
-def test_invalid_position_counts(catalog, positions, invalid):
-    with pytest.raises(ValueError):
-        generate_events(catalog, positions, positions_per_call=invalid)
-
-
-@pytest.mark.parametrize("invalid", [True, 2.5, "2"])
-def test_invalid_position_count_types(catalog, positions, invalid):
-    with pytest.raises(TypeError):
-        generate_events(catalog, positions, positions_per_call=invalid)
-
-
-@pytest.mark.parametrize("invalid", [None, 1, "yes"])
-def test_invalid_shared_positions_types(catalog, positions, invalid):
-    with pytest.raises(TypeError):
-        generate_events(catalog, positions, shared_positions=invalid)
-
-
-@pytest.mark.parametrize("invalid", [-1, True, 3.5, "42"])
-def test_invalid_seeds(catalog, positions, invalid):
-    with pytest.raises((TypeError, ValueError)):
-        generate_events(catalog, positions, seed=invalid)
-
-
-def test_invalid_catalog_type(positions):
-    with pytest.raises(TypeError):
-        generate_events(cast(Any, None), positions)
-    with pytest.raises(TypeError):
-        validate_events([], cast(Any, None), positions)
-
-
-def test_invalid_source_positions(catalog):
-    with pytest.raises(ValueError):
-        generate_events(catalog, {})
-    with pytest.raises(ValueError):
-        validate_events([], catalog, {})
-
-
-def test_manual_events_allow_repeated_pairs(catalog, positions):
-    events = [
-        {"event_id": "E1", "call_id": "call_001", "position_id": "P001"},
-        {"event_id": "E2", "call_id": "call_001", "position_id": "P001"},
-    ]
-    original = [event.copy() for event in events]
-    assert validate_events(events, catalog, positions) is None
-    assert events == original
-
-
-def test_manual_events_allow_arbitrary_ids(catalog, positions):
-    events = [{"event_id": "run-A", "call_id": "call_002", "position_id": "P003"}]
-    assert validate_events(events, catalog, positions) is None
-
-
-def test_events_must_be_list(catalog, positions):
-    with pytest.raises(TypeError):
-        validate_events(cast(Any, {"event_id": "E1"}), catalog, positions)
-
-
-def test_events_must_not_be_empty(catalog, positions):
-    with pytest.raises(ValueError):
-        validate_events([], catalog, positions)
-
-
-def test_each_event_must_be_dict(catalog, positions):
-    with pytest.raises(TypeError):
-        validate_events([cast(Any, None)], catalog, positions)
-
-
-@pytest.mark.parametrize("event", [
-    {"event_id": "E1", "call_id": "call_001"},
-    {"event_id": "E1", "call_id": "call_001", "position_id": "P001", "snr": 5},
+@pytest.mark.parametrize("field,selection,error", [
+    ("call_ids", [], ValueError),
+    ("call_ids", ["c01", "c01"], ValueError),
+    ("call_ids", ["missing"], ValueError),
+    ("call_ids", "c01", TypeError),
+    ("call_ids", [None], TypeError),
+    ("call_ids", ["  "], ValueError),
+    ("position_ids", [], ValueError),
+    ("position_ids", ["west", "west"], ValueError),
+    ("position_ids", ["missing"], ValueError),
+    ("position_ids", "west", TypeError),
+    ("position_ids", [True], TypeError),
+    ("position_ids", [""], ValueError),
 ])
-def test_event_requires_exact_fields(catalog, positions, event):
-    with pytest.raises(ValueError):
-        validate_events([event], catalog, positions)
+def test_invalid_selections(catalog, sources, positions, field, selection, error):
+    with pytest.raises(error):
+        generate_events(catalog, sources, positions, **{field: selection})
+
+
+@pytest.mark.parametrize("repetitions,error", [
+    (0, ValueError), (-2, ValueError), (1.5, TypeError),
+    ("2", TypeError), (True, TypeError), (None, TypeError),
+])
+def test_invalid_repetitions(catalog, sources, positions, repetitions, error):
+    with pytest.raises(error):
+        generate_events(catalog, sources, positions, repetitions=repetitions)
+
+
+def test_manual_events_can_repeat_the_same_combination(catalog, sources, positions):
+    events = [
+        {"event_id": "trialA", "source_id": "buho_norte", "call_id": "c01",
+         "position_id": "west"},
+        {"event_id": "trialB", "source_id": "buho_norte", "call_id": "c01",
+         "position_id": "west"},
+    ]
+    before = deepcopy(events)
+    assert validate_events(events, catalog, sources, positions) is None
+    assert events == before
+
+
+@pytest.mark.parametrize("event,fragment", [
+    ({"event_id": "E1", "source_id": "missing", "call_id": "c01",
+      "position_id": "west"}, "unknown source_id"),
+    ({"event_id": "E1", "source_id": "buho_norte", "call_id": "missing",
+      "position_id": "west"}, "unknown call_id"),
+    ({"event_id": "E1", "source_id": "buho_norte", "call_id": "c01",
+      "position_id": "missing"}, "unknown position_id"),
+    ({"event_id": "E1", "source_id": "buho_norte", "call_id": "c04",
+      "position_id": "west"}, "does not match"),
+])
+def test_manual_event_references_and_identity_must_match(
+    catalog, sources, positions, event, fragment,
+):
+    with pytest.raises(ValueError, match=fragment):
+        validate_events([event], catalog, sources, positions)
+
+
+def test_duplicate_event_ids_rejected(catalog, sources, positions):
+    events = [
+        {"event_id": "E1", "source_id": "buho_norte", "call_id": "c01",
+         "position_id": "west"},
+        {"event_id": "E1", "source_id": "tit_01", "call_id": "c04",
+         "position_id": "east"},
+    ]
+    with pytest.raises(ValueError, match="Duplicate event_id"):
+        validate_events(events, catalog, sources, positions)
+
+
+def test_manual_events_require_exactly_four_fields(catalog, sources, positions):
+    valid = {"event_id": "E1", "source_id": "buho_norte",
+             "call_id": "c01", "position_id": "west"}
+    for invalid in ({key: value for key, value in valid.items() if key != "source_id"},
+                    {**valid, "snr": 10}):
+        with pytest.raises(ValueError, match="exactly"):
+            validate_events([invalid], catalog, sources, positions)
 
 
 @pytest.mark.parametrize("field,value,error", [
-    ("event_id", 1, TypeError),
-    ("call_id", None, TypeError),
-    ("position_id", False, TypeError),
-    ("event_id", "", ValueError),
-    ("call_id", "   ", ValueError),
-    ("position_id", "", ValueError),
+    ("event_id", 3, TypeError), ("source_id", None, TypeError),
+    ("call_id", False, TypeError), ("position_id", 1, TypeError),
+    ("event_id", " ", ValueError), ("source_id", "", ValueError),
+    ("call_id", "", ValueError), ("position_id", " ", ValueError),
 ])
-def test_event_field_validation(catalog, positions, field, value, error):
-    event = {"event_id": "E1", "call_id": "call_001", "position_id": "P001"}
+def test_event_field_types(catalog, sources, positions, field, value, error):
+    event: dict[str, Any] = {
+        "event_id": "E1", "source_id": "buho_norte",
+        "call_id": "c01", "position_id": "west",
+    }
     event[field] = value
     with pytest.raises(error):
-        validate_events([event], catalog, positions)
+        validate_events([event], catalog, sources, positions)
 
 
-def test_duplicate_event_ids_rejected(catalog, positions):
-    events = [
-        {"event_id": "E1", "call_id": "call_001", "position_id": "P001"},
-        {"event_id": "E1", "call_id": "call_002", "position_id": "P002"},
-    ]
-    with pytest.raises(ValueError, match="Duplicate event_id"):
-        validate_events(events, catalog, positions)
+@pytest.mark.parametrize("bad_events,error", [
+    ([], ValueError), (None, TypeError), ([None], TypeError),
+])
+def test_bad_event_container(catalog, sources, positions, bad_events, error):
+    with pytest.raises(error):
+        validate_events(cast(Any, bad_events), catalog, sources, positions)
 
 
-def test_unknown_call_id_rejected(catalog, positions):
-    events = [{"event_id": "E1", "call_id": "missing", "position_id": "P001"}]
-    with pytest.raises(ValueError, match="unknown call_id"):
-        validate_events(events, catalog, positions)
+def test_inconsistent_source_species_is_rejected(catalog, sources, positions):
+    invalid = deepcopy(sources)
+    invalid["buho_norte"]["species"] = "Parus major"
+    with pytest.raises(ValueError, match="species"):
+        generate_events(catalog, invalid, positions)
+    with pytest.raises(ValueError, match="species"):
+        validate_events([
+            {"event_id": "E1", "source_id": "buho_norte",
+             "call_id": "c01", "position_id": "west"},
+        ], catalog, invalid, positions)
 
 
-def test_unknown_position_id_rejected(catalog, positions):
-    events = [{"event_id": "E1", "call_id": "call_001", "position_id": "missing"}]
-    with pytest.raises(ValueError, match="unknown position_id"):
-        validate_events(events, catalog, positions)
+def test_ambiguous_source_identity_is_rejected(catalog, sources, positions):
+    invalid = deepcopy(sources)
+    invalid["duplicate"] = deepcopy(invalid["buho_norte"])
+    with pytest.raises(ValueError, match="multiple sources"):
+        generate_events(catalog, invalid, positions)
+
+
+def test_source_identity_missing_in_catalog_is_rejected(catalog, sources, positions):
+    invalid = deepcopy(sources)
+    invalid["buho_norte"]["individual_id"] = "other"
+    with pytest.raises(ValueError, match="unknown individual_id"):
+        generate_events(catalog, invalid, positions)
+
+
+def test_invalid_catalog_sources_and_positions(catalog, sources, positions):
+    with pytest.raises(TypeError, match="catalog"):
+        generate_events(cast(Any, None), sources, positions)
+    with pytest.raises(TypeError, match="sources"):
+        generate_events(catalog, cast(Any, []), positions)
+    with pytest.raises(ValueError, match="sources"):
+        generate_events(catalog, {}, positions)
+    with pytest.raises(ValueError):
+        generate_events(catalog, sources, {})
