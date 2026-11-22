@@ -260,20 +260,61 @@ def plot_geometry(
 
 def build_recorder_config(
     recorder_geometry: dict[str, tuple[float, float]],
+    sample_rate: int | None = None,
+    instrument_noise: dict | None = None,
+    overrides: dict[str, dict] | None = None,
 ) -> dict[str, dict]:
-    """Build recorder configurations from a validated 2D geometry.
+    """Build recorder configurations with optional common recording settings.
 
-    Each recorder contains its position in meters. Additional properties
-    can be added later without modifying the original geometry.
+    Without settings, preserve the original position-only interface.
+    When sample_rate is supplied, all recorders receive a full configuration.
+    Overrides may change sample_rate and instrument_noise, not position.
     """
+    from copy import deepcopy
+    from numbers import Integral
+
     validate_geometry(recorder_geometry)
 
-    return {
+    if sample_rate is None:
+        if instrument_noise is not None or overrides is not None:
+            raise ValueError("sample_rate is required when configuring recorders")
+        return {
+            recorder_id: {"position": (float(position[0]), float(position[1]))}
+            for recorder_id, position in recorder_geometry.items()
+        }
+
+    if isinstance(sample_rate, bool) or not isinstance(sample_rate, Integral) or sample_rate <= 0:
+        raise ValueError("sample_rate must be a positive integer")
+    if instrument_noise is None:
+        instrument_noise = {"model": "none"}
+    if instrument_noise != {"model": "none"}:
+        raise ValueError("Only instrument_noise model 'none' is supported")
+    if overrides is None:
+        overrides = {}
+    if not isinstance(overrides, dict):
+        raise TypeError("overrides must be a dictionary")
+    if set(overrides) - set(recorder_geometry):
+        raise ValueError("overrides contains unknown recorder IDs")
+
+    result = {
         recorder_id: {
-            "position": (float(position[0]), float(position[1]))
+            "position": (float(position[0]), float(position[1])),
+            "sample_rate": int(sample_rate),
+            "instrument_noise": deepcopy(instrument_noise),
         }
         for recorder_id, position in recorder_geometry.items()
     }
+    for recorder_id, patch in overrides.items():
+        if not isinstance(patch, dict) or not set(patch) <= {"sample_rate", "instrument_noise"}:
+            raise ValueError(f"Recorder {recorder_id}: invalid overrides")
+        result[recorder_id].update(deepcopy(patch))
+    for recorder_id, config in result.items():
+        rate = config["sample_rate"]
+        if isinstance(rate, bool) or not isinstance(rate, Integral) or rate <= 0:
+            raise ValueError(f"Recorder {recorder_id}: sample_rate must be positive integer")
+        if config["instrument_noise"] != {"model": "none"}:
+            raise ValueError(f"Recorder {recorder_id}: only instrument_noise 'none' is supported")
+    return result
 
 
 
