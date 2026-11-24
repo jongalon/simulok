@@ -26,7 +26,8 @@ env/
 Thumbs.db
 
 #raw audio files
-simulok_data/
+simulok_data/*
+!simulok_data/.gitkeep
 
 # local configuration files
 local/
@@ -35,4 +36,7 @@ local/
 # Local environment variables
 .env
 .env.*
+
+outputs/*
+!outputs/.gitkeep
 

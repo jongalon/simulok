@@ -12,9 +12,20 @@ from simulok.events import validate_events
 from simulok.geometry import extract_recorder_geometry
 from simulok.source_positions import validate_source_positions
 
-SCENARIO_SCHEMA_VERSION = 1
+SCENARIO_SCHEMA_VERSION = 2
 _FIELDS = {"scenario_id", "catalog", "sources", "positions", "events",
-           "recorders", "propagation", "noise", "event_overrides"}
+           "recorders", "propagation", "noise", "event_overrides", "recording"}
+
+
+def _recording(config):
+    """Validate nonnegative recording padding durations in seconds."""
+    if not isinstance(config, dict) or set(config) != {"pre_roll_s", "post_roll_s"}:
+        raise ValueError("recording requires pre_roll_s and post_roll_s")
+    for key, value in config.items():
+        if isinstance(value, bool) or not isinstance(value, Real):
+            raise TypeError(f"{key} must be a real number")
+        if not math.isfinite(value) or value < 0:
+            raise ValueError(f"{key} must be finite and nonnegative")
 
 
 def _positive(name, value):
@@ -142,6 +153,7 @@ def validate_scenario(scenario: dict) -> None:
     validate_events(scenario["events"], catalog, scenario["sources"], positions)
     _propagation(scenario["propagation"])
     _noise(scenario["noise"])
+    _recording(scenario["recording"])
     geometry = _recorder_config(scenario["recorders"], catalog.preparation_config["sample_rate"])
     # Only positions used by events need to be physically feasible.
     for event in scenario["events"]:
@@ -159,7 +171,7 @@ def validate_scenario(scenario: dict) -> None:
 
 
 def build_scenario(scenario_id, catalog, sources, positions, events, recorders,
-                   propagation, noise, event_overrides=None) -> dict:
+                   propagation, noise, event_overrides=None, recording=None) -> dict:
     """Build an independent, validated experiment description."""
     if not isinstance(catalog, CallCatalog):
         raise TypeError("catalog must be a CallCatalog")
@@ -172,6 +184,8 @@ def build_scenario(scenario_id, catalog, sources, positions, events, recorders,
         "events": deepcopy(events), "recorders": deepcopy(recorders),
         "propagation": deepcopy(propagation), "noise": deepcopy(noise),
         "event_overrides": deepcopy(event_overrides if event_overrides is not None else {}),
+        "recording": deepcopy(recording if recording is not None else
+                              {"pre_roll_s": 0.5, "post_roll_s": 0.5}),
     }
     validate_scenario(scenario)
     return scenario

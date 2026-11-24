@@ -99,7 +99,8 @@ def test_persistence_and_portability(setup, tmp_path):
     path = save_scenario(scenario, root)
     assert path.name == "scenario.json"
     stored = json.loads(path.read_text(encoding="utf-8"))
-    assert stored["schema_version"] == 1
+    assert stored["schema_version"] == 2
+    assert stored["recording"] == {"pre_roll_s": 0.5, "post_roll_s": 0.5}
     assert not stored["catalog"]["path"].startswith(str(tmp_path))
     assert isinstance(stored["positions"]["P001"], list)
     loaded = load_scenario(root)
