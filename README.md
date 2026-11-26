@@ -41,4 +41,12 @@ python -m pip install -e .
 
 ## License
 
-To be determined.
+Simulok was developed by **Jonathan Gallego Londoño** at the **Universidad de Antioquia**, which holds the copyright in the project's own software and documentation. If you use Simulok in research, see [CITATION.cff](CITATION.cff) for the recommended citation.
+
+Simulok's source code, original documentation, and notebook code are licensed under the [MIT License](LICENSE). External dependencies retain their own licenses. See the [third-party notices](THIRD_PARTY_NOTICES.md).
+
+Third-party recordings and datasets retain their original licenses. The five Xeno-canto source recordings and the Simulok excerpts and adaptations derived from them are governed by [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/). See the [recording attribution and changes](simulok_data/DATA_LICENSES.csv) and [notebook media notices](notebooks/README.md).
+
+Fully artificial datasets released by the Simulok project are offered under [CC BY-NC 4.0](https://creativecommons.org/licenses/by-nc/4.0/) to the extent that applicable rights exist. A dataset containing material from different sources may have separate terms for each component.
+
+The MIT License does not automatically apply to recordings or datasets generated using Simulok. Users are responsible for ensuring that they have the necessary rights and permissions to use, modify, and distribute their input materials and resulting datasets.

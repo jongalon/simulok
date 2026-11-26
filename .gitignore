@@ -28,6 +28,7 @@ Thumbs.db
 #raw audio files
 simulok_data/*
 !simulok_data/.gitkeep
+!simulok_data/DATA_LICENSES.csv
 
 # local configuration files
 local/
