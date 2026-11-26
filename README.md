@@ -45,7 +45,7 @@ Simulok was developed by **Jonathan Gallego Londoño** at the **Universidad de A
 
 Simulok's source code, original documentation, and notebook code are licensed under the [MIT License](LICENSE). External dependencies retain their own licenses. See the [third-party notices](THIRD_PARTY_NOTICES.md).
 
-Third-party recordings and datasets retain their original licenses. The five Xeno-canto source recordings and the Simulok excerpts and adaptations derived from them are governed by [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/). See the [recording attribution and changes](simulok_data/DATA_LICENSES.csv) and [notebook media notices](notebooks/README.md).
+Third-party recordings and datasets retain their original licenses. The five Xeno-canto source recordings and the Simulok excerpts and adaptations derived from them are governed by [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/). See the [recording attribution and changes](simulok_data/DATA_LICENSES.csv), [notebook media notices](notebooks/README.md), and [historical data notices](HISTORICAL_DATA_NOTICES.md).
 
 Fully artificial datasets released by the Simulok project are offered under [CC BY-NC 4.0](https://creativecommons.org/licenses/by-nc/4.0/) to the extent that applicable rights exist. A dataset containing material from different sources may have separate terms for each component.
 
