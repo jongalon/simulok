@@ -12,7 +12,9 @@ from simulok.events import validate_events
 from simulok.geometry import extract_recorder_geometry
 from simulok.source_positions import validate_source_positions
 
-SCENARIO_SCHEMA_VERSION = 2
+SCENARIO_SCHEMA_VERSION = 3
+_LEGACY_SCHEMA_VERSION = 2
+_CATALOG_REFERENCE = {"catalog_id", "path"}
 _FIELDS = {"scenario_id", "catalog", "sources", "positions", "events",
            "recorders", "propagation", "noise", "event_overrides", "recording"}
 
@@ -71,8 +73,10 @@ def _propagation(config):
 
 
 def _catalog_from_reference(reference):
-    if not isinstance(reference, dict) or set(reference) != {"catalog_id", "path"}:
-        raise ValueError("catalog reference requires catalog_id and path")
+    if not isinstance(reference, dict) or set(reference) not in (
+        _CATALOG_REFERENCE, _CATALOG_REFERENCE | {"sha256"}
+    ):
+        raise ValueError("Catalog reference requires catalog_id and path, with optional sha256")
     if not isinstance(reference["catalog_id"], str) or not reference["catalog_id"].strip():
         raise ValueError("Invalid catalog_id")
     if not isinstance(reference["path"], str) or not reference["path"].strip():
@@ -82,6 +86,10 @@ def _catalog_from_reference(reference):
         raise ValueError("Catalog identity mismatch")
     if catalog.catalog_type != "prepared" or catalog.status != "finalized":
         raise ValueError("Scenario requires a finalized prepared catalog")
+    if "sha256" in reference and (
+        catalog._content_sha256 is None or reference["sha256"] != catalog._content_sha256
+    ):
+        raise ValueError(f"Catalog SHA-256 mismatch for scenario catalog {catalog.catalog_id!r}")
     catalog.validate()
     return catalog
 
@@ -141,6 +149,11 @@ def _override_effective(propagation, noise, override):
 
 def validate_scenario(scenario: dict) -> None:
     """Validate a scenario and all references without modifying its content."""
+    _validated_inputs(scenario)
+
+
+def _validated_inputs(scenario):
+    """Validate and return the catalog and recorder geometry used by the run."""
     if not isinstance(scenario, dict):
         raise TypeError("scenario must be a dictionary")
     if set(scenario) != _FIELDS:
@@ -168,6 +181,7 @@ def validate_scenario(scenario: dict) -> None:
         if event_id not in valid_ids:
             raise ValueError(f"Unknown event override ID: {event_id}")
         _override_effective(scenario["propagation"], scenario["noise"], override)
+    return catalog, geometry
 
 
 def build_scenario(scenario_id, catalog, sources, positions, events, recorders,
@@ -187,6 +201,8 @@ def build_scenario(scenario_id, catalog, sources, positions, events, recorders,
         "recording": deepcopy(recording if recording is not None else
                               {"pre_roll_s": 0.5, "post_roll_s": 0.5}),
     }
+    if catalog._content_sha256 is not None:
+        scenario["catalog"]["sha256"] = catalog._content_sha256
     validate_scenario(scenario)
     return scenario
 
@@ -210,7 +226,8 @@ def save_scenario(scenario, output_dir) -> Path:
     data = deepcopy(scenario)
     catalog_path = Path(data["catalog"]["path"]).resolve()
     data["catalog"]["path"] = Path(os.path.relpath(catalog_path, directory)).as_posix()
-    data = {"schema_version": SCENARIO_SCHEMA_VERSION, **data}
+    version = SCENARIO_SCHEMA_VERSION if "sha256" in data["catalog"] else _LEGACY_SCHEMA_VERSION
+    data = {"schema_version": version, **data}
     encoded = json.dumps(data, indent=2, ensure_ascii=False, allow_nan=False)
     directory.mkdir(parents=True, exist_ok=True)
     # Do not clobber an existing file, including one created by another process.
@@ -226,13 +243,19 @@ def load_scenario(path) -> dict:
         source /= "scenario.json"
     with source.open("r", encoding="utf-8") as stream:
         data = json.load(stream)
-    if type(data) is not dict or data.pop("schema_version", None) != SCENARIO_SCHEMA_VERSION:
+    version = data.pop("schema_version", None) if isinstance(data, dict) else None
+    if type(version) is not int or version not in (_LEGACY_SCHEMA_VERSION, SCENARIO_SCHEMA_VERSION):
         raise ValueError("Unsupported scenario schema_version")
     if set(data) != _FIELDS:
         raise ValueError("Invalid scenario fields")
     reference = data["catalog"]
-    if not isinstance(reference, dict) or set(reference) != {"catalog_id", "path"}:
-        raise ValueError("Invalid catalog reference")
+    fields = (
+        _CATALOG_REFERENCE | {"sha256"}
+        if version == SCENARIO_SCHEMA_VERSION
+        else _CATALOG_REFERENCE
+    )
+    if not isinstance(reference, dict) or set(reference) != fields:
+        raise ValueError(f"Invalid catalog reference for scenario schema version {version}")
     relative = reference["path"]
     if not isinstance(relative, str) or not relative or Path(relative).is_absolute() or "\\" in relative:
         raise ValueError("Catalog path must be relative")

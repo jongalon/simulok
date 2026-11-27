@@ -1,9 +1,11 @@
 """Portable, versioned catalogs of acoustic vocalizations."""
 
 import copy
+import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import tempfile
 
@@ -12,8 +14,20 @@ import soundfile as sf
 from simulok.call import Call
 from simulok.audio_extraction import select_channel
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 CATALOG_TYPES = ("original", "prepared")
+
+
+def _file_digest(path):
+    with path.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def _metadata_digest(data):
+    canonical = json.dumps(
+        data, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False
+    )
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
 def _portable_path(base, value, *, allow_parent=False):
@@ -113,6 +127,8 @@ class CallCatalog:
         self._legacy = False
         self._calls = {}
         self._annotations = {}
+        self._file_sha256 = None
+        self._content_sha256 = None
 
     @property
     def catalog_id(self):
@@ -363,8 +379,17 @@ class CallCatalog:
 
         return True
 
+    def _asset_paths(self):
+        """Map stored asset names to their paths within the catalog."""
+        paths = [call.audio_path for call in self._calls.values()]
+        paths.extend(self._annotations.values())
+        return {
+            path.resolve().relative_to(self.catalog_path).as_posix(): path
+            for path in paths
+        }
+
     def validate(self):
-        """Validate all audio, annotation paths, and identities."""
+        """Validate assets, identities, and any recorded file digests."""
         identities = {}
         for key, call in self._calls.items():
             if key != call.call_id:
@@ -412,6 +437,13 @@ class CallCatalog:
             if not annotation.resolve().is_relative_to(self.catalog_path):
                 raise ValueError("Catalog annotation must be inside the catalog directory")
         self._validate_source_reference()
+        if self._file_sha256 is not None:
+            paths = self._asset_paths()
+            if paths.keys() != self._file_sha256.keys():
+                raise ValueError("Catalog file_sha256 does not match the stored asset paths")
+            for name, expected in self._file_sha256.items():
+                if _file_digest(paths[name]) != expected:
+                    raise ValueError(f"Catalog SHA-256 mismatch for {name}")
 
     def _metadata(self, status):
         calls = []
@@ -448,6 +480,14 @@ class CallCatalog:
         self._assert_writable()
         self.catalog_path.mkdir(parents=True, exist_ok=True)
         data = self._metadata(status)
+        file_sha256 = None
+        content_sha256 = None
+        if status == "finalized" and self.schema_version == SCHEMA_VERSION:
+            file_sha256 = {
+                name: _file_digest(path) for name, path in self._asset_paths().items()
+            }
+            data["file_sha256"] = file_sha256
+            content_sha256 = _metadata_digest(data)
         # Serialize first so unsupported metadata fails without modifying catalog.json.
         serialized = json.dumps(data, ensure_ascii=False, indent=2)
         with tempfile.NamedTemporaryFile(
@@ -461,6 +501,8 @@ class CallCatalog:
             os.replace(temp_path, self.catalog_path / "catalog.json")
         finally:
             temp_path.unlink(missing_ok=True)
+        self._file_sha256 = file_sha256
+        self._content_sha256 = content_sha256
 
     def save(self):
         """Persist draft metadata; finalized catalogs cannot be saved again."""
@@ -482,7 +524,7 @@ class CallCatalog:
         from unused suffixes as additional calls are incorporated.
         """
         if self.status != "finalized" or self._legacy:
-            raise RuntimeError("new_version requires a finalized schema-v1 catalog")
+            raise RuntimeError("new_version requires a finalized schema-v1 or schema-v2 catalog")
         if new_catalog_id == self.catalog_id:
             raise ValueError("New versions require a distinct catalog_id")
         new_path = Path(new_catalog_path).resolve()
@@ -528,12 +570,12 @@ class CallCatalog:
 
     @classmethod
     def load(cls, catalog_path):
-        """Read a portable schema-v1 or legacy schema-v0 catalog directory."""
+        """Read a portable catalog in schema version 0, 1, or 2."""
         catalog_path = Path(catalog_path).resolve()
         with (catalog_path / "catalog.json").open("r", encoding="utf-8") as handle:
             data = json.load(handle)
         version = data.get("schema_version", 0)
-        if type(version) is not int or version not in (0, SCHEMA_VERSION):
+        if type(version) is not int or version not in (0, 1, SCHEMA_VERSION):
             raise ValueError(f"Unsupported catalog schema_version: {version}")
         legacy = version == 0
         if not legacy and data.get("status") not in ("draft", "finalized"):
@@ -583,4 +625,18 @@ class CallCatalog:
                 raise FileNotFoundError(f"Annotation file not found: {resolved}")
             catalog._annotations[annotation_id] = resolved
         catalog._validate_source_reference()
+        if version == SCHEMA_VERSION and catalog.status == "finalized":
+            manifest = data.get("file_sha256")
+            if (
+                not isinstance(manifest, dict)
+                or manifest.keys() != catalog._asset_paths().keys()
+                or any(
+                    not isinstance(digest, str)
+                    or re.fullmatch(r"[0-9a-f]{64}", digest) is None
+                    for digest in manifest.values()
+                )
+            ):
+                raise ValueError("Invalid file_sha256 manifest for finalized catalog")
+            catalog._file_sha256 = manifest
+            catalog._content_sha256 = _metadata_digest(data)
         return catalog

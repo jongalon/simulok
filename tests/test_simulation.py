@@ -8,6 +8,7 @@ import numpy as np
 import pytest
 import soundfile as sf
 
+from simulok import call_catalog
 from simulok.audio_preparation import prepare_catalog
 from simulok.call import Call
 from simulok.call_catalog import CallCatalog
@@ -130,3 +131,79 @@ def test_iterator_does_not_export_without_directory(scenario):
     iterator = simulate_scenario(scenario)
     assert iter(iterator) is iterator
     assert [x["event_id"] for x in iterator] == ["E001", "E002"]
+
+
+@pytest.mark.parametrize("collision", ["recorders", "events"])
+def test_scenario_export_rejects_collisions_before_writing(scenario, tmp_path, collision):
+    if collision == "recorders":
+        scenario["recorders"]["r01"] = scenario["recorders"].pop("R02")
+    else:
+        scenario["events"][1]["event_id"] = "e001"
+
+    output = tmp_path / "results"
+    with pytest.raises(ValueError, match="Export name collision"):
+        list(simulate_scenario(scenario, output_dir=output, overwrite=True))
+    assert not output.exists()
+
+
+def test_save_event_rejects_colliding_recorder_filenames(scenario, tmp_path):
+    scenario["recorders"]["r01"] = scenario["recorders"].pop("R02")
+    result = simulate_event(scenario, "E001")
+    output = tmp_path / "results"
+    with pytest.raises(ValueError, match=r"'R01\.wav' and 'r01\.wav'"):
+        save_event(result, output, overwrite=True)
+    assert not output.exists()
+
+
+@pytest.mark.parametrize("alias", ["scenario_sc01", "event_e001", "Recordings.csv"])
+def test_export_rejects_existing_alias_even_with_overwrite(scenario, tmp_path, alias):
+    output = tmp_path / "results"
+    if alias == "scenario_sc01":
+        occupied = output / alias
+    else:
+        occupied = output / "scenario_SC01" / alias
+    occupied.parent.mkdir(parents=True)
+    occupied.write_text("keep", encoding="utf-8")
+    result = simulate_event(scenario, "E001")
+
+    with pytest.raises(FileExistsError, match="Export name collision"):
+        list(simulate_scenario(scenario, output_dir=output, overwrite=True))
+    if alias != "Recordings.csv":
+        with pytest.raises(FileExistsError, match="Export name collision"):
+            save_event(result, output, overwrite=True)
+    assert occupied.read_text(encoding="utf-8") == "keep"
+    assert [p for p in output.rglob("*") if p.is_file()] == [occupied]
+
+
+@pytest.mark.parametrize("recorder_id", ["NUL", "con.mono"])
+def test_save_event_rejects_windows_device_filenames(scenario, tmp_path, recorder_id):
+    scenario["recorders"][recorder_id] = scenario["recorders"].pop("R01")
+    result = simulate_event(scenario, "E001")
+    output = tmp_path / "results"
+    with pytest.raises(ValueError, match="Nonportable export name"):
+        save_event(result, output)
+    assert not output.exists()
+
+
+def test_scenario_checks_catalog_hashes_once_for_multiple_events(scenario, monkeypatch):
+    checked = []
+    original = call_catalog._file_digest
+
+    def track(path):
+        checked.append(path)
+        return original(path)
+
+    monkeypatch.setattr(call_catalog, "_file_digest", track)
+    assert len(list(simulate_scenario(scenario))) == 2
+    assert len(checked) == 1
+
+
+def test_simulation_detects_changed_prepared_wav(scenario, tmp_path):
+    catalog = CallCatalog.load(scenario["catalog"]["path"])
+    path = catalog.get_call("C01").audio_path
+    frames, rate = sf.read(path)
+    sf.write(path, -frames, rate, format="WAV", subtype="FLOAT")
+    output = tmp_path / "results"
+    with pytest.raises(ValueError, match="Catalog SHA-256 mismatch"):
+        list(simulate_scenario(scenario, output_dir=output))
+    assert not output.exists()
