@@ -4,7 +4,7 @@ This file records notable changes to Simulok. Its format follows [Keep a Changel
 
 ## Unreleased
 
-The entries below describe the development baseline for the planned first release, `0.1.0`.
+## [0.1.0] (planned)
 
 ### Added
 
