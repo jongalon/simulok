@@ -8,7 +8,7 @@ It stores selected vocalizations, their metadata, active intervals, and optional
 ## 1. Responsibilities
 
 - Manage vocalizations with unique `call_id` values.
-- Copy WAV files without modifying their contents.
+- Copy mono WAV files as stored and select the first channel from multichannel inputs.
 - Preserve `Call` attributes and metadata.
 - Save and load catalogs using JSON.
 - Store original annotation files without interpreting them.
@@ -59,7 +59,7 @@ catalog.add_call(call)
 
 The source WAV must exist when `add_call()` is called.
 
-The WAV is copied into the catalog without audio transformations. The original `Call` object is not modified.
+A mono WAV is copied byte for byte. For multichannel input, the catalog stores the first channel as a mono WAV. The original `Call` object remains unchanged.
 
 ## 4. Retrieving vocalizations
 
@@ -83,7 +83,7 @@ loaded_catalog = CallCatalog.load("my_catalog")
 loaded_call = loaded_catalog.get_call("call_001")
 ```
 
-`save()` writes the catalog metadata to `catalog.json`.
+`save()` persists a draft. After adding the audio and annotations, use `finalize()` to validate and close the catalog. Finalizing a schema-2 catalog records its file hashes. Use `new_version()` to create an editable copy of a finalized schema-1 or schema-2 catalog under a new ID.
 
 `load()` reconstructs `Call` objects using the stored metadata and relative audio paths. Existing WAV files are not copied again.
 
@@ -137,28 +137,23 @@ The complete catalog directory must be copied.
 ## 8. Validation
 
 ```python
+catalog.finalize()
 catalog.validate()
 ```
 
-Validation checks:
+For an existing finalized catalog, load it with `CallCatalog.load()` and call `validate()` directly.
 
-- Existence of registered WAV files.
-- Audio integrity and interval boundaries through `Call.validate_audio()`.
-- Existence of registered annotation files.
+Validation checks the stored files, the audio format and active intervals, and the file hashes recorded for a finalized schema-2 catalog. It returns `None` on success. A checksum mismatch raises `ValueError` with the affected relative path, leaving the expected digest intact.
 
-The method returns `None` when validation succeeds and raises an exception when a problem is detected.
+## 9. Catalog and scenario integrity
 
-Audio validation reads WAV samples into memory.
+Finalized catalog schema `2` records a `file_sha256` map in `catalog.json`. Keys are catalog-relative WAV and annotation paths. Each digest covers the exact bytes stored in that catalog. For example, the digest of a mono file produced during catalog ingestion covers that mono file. Prepared catalogs keep their own digests and can validate and run independently of their original catalog.
 
-## 9. Current limitations
+Scenario schema `3` adds `sha256` to the prepared catalog reference. It covers the parsed `catalog.json` serialized as UTF-8 with sorted object keys, compact separators, and unescaped Unicode. JSON whitespace and object key order do not affect this digest. Changes to metadata, asset paths or expected hashes do. Scenario loading and simulation startup check the referenced catalog and its files. Keep the catalog unchanged during a run. Verification adds a sequential read of the stored assets once per scenario execution.
 
-- No file hashes or checksums.
-- No catalog versioning.
-- No database backend or concurrent modification support.
-- No automatic Raven table interpretation.
-- No automatic audio processing.
-- No advanced search or filtering.
-- No transactional or atomic saving.
+Legacy catalog schemas `0` and `1` remain readable. They lack file hashes. Scenario schema `2` remains readable and stores a catalog ID and a relative path. Building and saving a scenario from a legacy prepared catalog uses schema `2`. To adopt checksums, create and finalize a new catalog version from schema `1` or rebuild a schema-`0` catalog from its inputs. Then build a new scenario against the new prepared catalog. Readers that predate the new schemas need an updated Simulok checkout to load them. Preserve existing files for comparison when a verification fails.
+
+SHA-256 verifies bytes against an expected digest. Comparing waveform samples and establishing the authenticity of their source are separate tasks.
 
 ## 10. Testing
 

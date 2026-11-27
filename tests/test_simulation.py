@@ -8,6 +8,7 @@ import numpy as np
 import pytest
 import soundfile as sf
 
+from simulok import call_catalog
 from simulok.audio_preparation import prepare_catalog
 from simulok.call import Call
 from simulok.call_catalog import CallCatalog
@@ -181,4 +182,28 @@ def test_save_event_rejects_windows_device_filenames(scenario, tmp_path, recorde
     output = tmp_path / "results"
     with pytest.raises(ValueError, match="Nonportable export name"):
         save_event(result, output)
+    assert not output.exists()
+
+
+def test_scenario_checks_catalog_hashes_once_for_multiple_events(scenario, monkeypatch):
+    checked = []
+    original = call_catalog._file_digest
+
+    def track(path):
+        checked.append(path)
+        return original(path)
+
+    monkeypatch.setattr(call_catalog, "_file_digest", track)
+    assert len(list(simulate_scenario(scenario))) == 2
+    assert len(checked) == 1
+
+
+def test_simulation_detects_changed_prepared_wav(scenario, tmp_path):
+    catalog = CallCatalog.load(scenario["catalog"]["path"])
+    path = catalog.get_call("C01").audio_path
+    frames, rate = sf.read(path)
+    sf.write(path, -frames, rate, format="WAV", subtype="FLOAT")
+    output = tmp_path / "results"
+    with pytest.raises(ValueError, match="Catalog SHA-256 mismatch"):
+        list(simulate_scenario(scenario, output_dir=output))
     assert not output.exists()

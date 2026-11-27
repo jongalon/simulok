@@ -16,7 +16,7 @@ from scipy.signal import resample_poly
 import soundfile as sf
 
 from simulok.call import Call
-from simulok.call_catalog import CallCatalog
+from simulok.call_catalog import SCHEMA_VERSION, CallCatalog
 
 
 def resample_audio(audio, source_rate, target_rate):
@@ -202,8 +202,8 @@ def prepare_catalog(
     if catalog.catalog_type != "original":
         raise ValueError("Input catalog must be original")
 
-    if catalog.status != "finalized" or catalog.schema_version != 1:
-        raise ValueError("Input catalog must be a finalized schema-v1 catalog")
+    if catalog.status != "finalized" or catalog.schema_version not in (1, SCHEMA_VERSION):
+        raise ValueError("Input catalog must be a finalized schema-v1 or schema-v2 catalog")
 
     if normalization not in {"active_rms", "global_rms", "peak"}:
         raise ValueError(f"Invalid normalization method: {normalization}")

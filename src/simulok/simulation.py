@@ -17,9 +17,7 @@ import soundfile as sf
 from simulok.noise import (calculate_noise_power, calculate_reference_power,
                            generate_white_gaussian_noise)
 from simulok.propagation import calculate_free_field, apply_propagation
-from simulok.scenario import (_catalog_from_reference, _override_effective,
-                               validate_scenario)
-from simulok.geometry import extract_recorder_geometry
+from simulok.scenario import _override_effective, _validated_inputs
 
 RESULT_SCHEMA_VERSION = 1
 _CSV_FIELDS = ("scenario_id", "event_id", "recorder_id", "source_id", "call_id",
@@ -166,10 +164,8 @@ def _simulate(scenario, event, catalog, geometry, sample_rate):
 
 
 def _context(scenario):
-    validate_scenario(scenario)
-    catalog = _catalog_from_reference(scenario["catalog"])
+    catalog, geometry = _validated_inputs(scenario)
     sample_rate = catalog.preparation_config["sample_rate"]
-    geometry = extract_recorder_geometry(scenario["recorders"])
     return catalog, geometry, sample_rate
 
 

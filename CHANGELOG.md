@@ -15,6 +15,12 @@ The entries below describe the development baseline for the planned first releas
 - Simulate individual events or complete scenarios and export one floating-point WAV per recorder, JSON event metadata, and a CSV index for exported scenarios.
 - Add worked examples for free-field propagation and ambient noise in the [E01](notebooks/E01_free_field_compact.ipynb) and [E02](notebooks/E02_ambient_noise_validation.ipynb) notebooks.
 
+- Record SHA-256 checksums for stored WAV and annotation files in finalized catalog schema `2`. Scenario schema `3` binds the scenario to the prepared catalog metadata and checksums.
+
+### Changed
+
+- Continue reading catalog schemas `0` and `1` and scenario schema `2`. These formats retain their original scope of verification. Scenarios built against prepared catalogs without checksums are saved as schema `2`.
+
 ### Fixed
 
 - Reject equivalent recorder, event, and scenario export names before writing, including case-only collisions on Windows.

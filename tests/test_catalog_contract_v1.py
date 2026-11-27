@@ -125,7 +125,7 @@ def test_round_trip_metadata_and_portability(tmp_path):
     c.add_annotation("call_A", annotation)
     c.finalize()
     data = json.loads((c.catalog_path / "catalog.json").read_text(encoding="utf-8"))
-    assert data["schema_version"] == 1
+    assert data["schema_version"] == 2
     assert data["catalog_type"] == "original"
     assert data["status"] == "finalized"
     assert data["parent_catalog_id"] is None
