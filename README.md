@@ -1,43 +1,64 @@
 # Simulok
 
-**Simulok** is a Python package for generating reproducible synthetic acoustic recordings for scientific research.
-
-## Overview
-
-Simulok aims to provide a modular and configurable framework for preparing acoustic signals and generating synthetic recordings under controlled experimental conditions.
-
-The project is independent of BirdLok.
+**Simulok** is a Python package for generating reproducible synthetic acoustic recordings for scientific research. It connects audio preparation, scenario configuration, and simulation so researchers can generate recordings under controlled acoustic conditions. Source localization and benchmark development are separate workflows.
 
 ## Development status
 
-Simulok is currently under active development.
+Simulok is under active development. Version `0.1.0` is planned as the first release.
 
-The first development stage focuses on preparing and managing acoustic vocalizations through three components:
+- Extract vocalizations from audio using Raven selection tables. Use `Call` to represent one vocalization and `CallCatalog` to store a portable collection with metadata and annotations.
+- Use `prepare_catalog()` to resample and normalize the vocalizations and save a reusable catalog of mono audio.
+- Configure recorder arrays, sources, and stationary events in two-dimensional scenarios. Save scenarios and set propagation or noise overrides for individual events.
+- Simulate individual events or full scenarios. Export synchronized floating-point WAV files for each recorder, event metadata as JSON, and a recording index as CSV for a full scenario export.
 
-- `Call`: Represents an individual selected vocalization.
-- `CallCatalog`: Stores and manages a collection of vocalizations and their metadata.
-- `CallPreparer`: Prepares audio signals for subsequent simulation stages.
+The current free-field model assumes stationary sources and recorders at equal heights. It applies distance-based relative gains and integer-sample delays. Simulations can include seeded white Gaussian ambient noise.
 
-## Installation
+## Installation from source
 
-Create and activate a Conda environment with Python 3.11:
+Simulok requires Python 3.11 or later. The commands below use Git and Conda. While the repository is private, authenticate to GitHub with an account that has access before cloning.
 
 ```bash
+git clone https://github.com/jongalon/simulok.git
+cd simulok
 conda create --name simulok python=3.11
 conda activate simulok
-```
-
-From the project root, install Simulok in editable mode:
-
-```bash
 python -m pip install -e .
 ```
 
-## Project structure
+The editable installation lets you import Simulok from the Conda environment while working on the checkout. Check the installation and the installed version with the following command.
 
-- `src/simulok/`: Python package source code.
-- `tests/`: Automated tests.
-- `notebooks/`: Exploratory notebooks and experiments.
+```bash
+python -c "import simulok; from importlib.metadata import version; print(version('simulok'))"
+```
+
+For the test runner and notebook kernel support, install the `dev` extra from the checkout root.
+
+```bash
+python -m pip install -e ".[dev]"
+python -m pytest
+```
+
+## Run an example
+
+Open the notebooks with the `simulok` environment as the Python kernel. Start with [E01 — Free-field propagation](notebooks/E01_free_field_compact.ipynb), which generates a synthetic chirp and runs a clean simulation. Then run [E02 — Ambient noise](notebooks/E02_ambient_noise_validation.ipynb), which uses the outputs of E01 as its reference.
+
+For a real-audio workflow, see [audio extraction](notebooks/audio_extraction.ipynb), [catalog building](notebooks/build_real_call_catalog.ipynb), and [catalog preparation](notebooks/build_real_calls_v2.ipynb). These notebooks expect local input audio or catalogs for their re-execution. A fresh clone includes the data attribution records. Input audio, local catalogs, and generated recordings are stored outside Git.
+
+## Repository layout
+
+- `src/simulok/` — Python package source.
+- `tests/` — Automated tests.
+- `notebooks/` — Examples and validation experiments.
+- `docs/` — Technical references, including [Call](docs/CALL.md) and [CallCatalog](docs/CALL_CATALOG.md).
+- `simulok_data/` — Local input data and catalogs, alongside the tracked attribution records.
+- `outputs/` — Generated experiment and simulation files.
+
+## Versioning and releases
+
+- [Versioning policy](VERSIONING.md)
+- [Release management guide](docs/RELEASE_GUIDE.md)
+- [Versioning decision matrix](docs/VERSIONING_MATRIX.md)
+- [Changelog](CHANGELOG.md)
 
 ## License
 
