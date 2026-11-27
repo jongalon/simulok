@@ -15,6 +15,10 @@ The entries below describe the development baseline for the planned first releas
 - Simulate individual events or complete scenarios and export one floating-point WAV per recorder, JSON event metadata, and a CSV index for exported scenarios.
 - Add worked examples for free-field propagation and ambient noise in the [E01](notebooks/E01_free_field_compact.ipynb) and [E02](notebooks/E02_ambient_noise_validation.ipynb) notebooks.
 
+### Fixed
+
+- Reject equivalent recorder, event, and scenario export names before writing, including case-only collisions on Windows.
+
 ### Scientific impact
 
 - Audio preparation defaults to 192 kHz and an active RMS target of 0.1. Active RMS measures the union of annotated intervals. When active intervals are unavailable, preparation falls back to global RMS. Prepared catalogs store mono 32-bit floating-point WAV files.

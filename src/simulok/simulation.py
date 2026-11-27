@@ -184,9 +184,27 @@ def simulate_event(scenario, event_id):
     return _simulate(scenario, event, catalog, geometry, sample_rate)
 
 
-def _event_dir(result, output_dir):
-    return (Path(output_dir) / f"scenario_{_safe_id(result['scenario_id'])}"
-            / f"event_{_safe_id(result['event_id'])}")
+def _check_export_names(names, directory=None):
+    """Reject nonportable names, collisions, and aliases of existing paths."""
+    expected = {}
+    for name in names:
+        stem = name.split(".", 1)[0]
+        if name.endswith(".") or re.fullmatch(
+            r"CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9]", stem, re.IGNORECASE
+        ):
+            raise ValueError(f"Nonportable export name: {name!r}")
+        key = name.casefold()
+        if key in expected:
+            raise ValueError(f"Export name collision: {expected[key]!r} and {name!r}")
+        expected[key] = name
+
+    if directory is not None and directory.is_dir():
+        for entry in directory.iterdir():
+            name = expected.get(entry.name.rstrip(" .").casefold())
+            if name is not None and name != entry.name:
+                raise FileExistsError(
+                    f"Export name collision with existing path: {name!r} and {entry.name!r}"
+                )
 
 
 def _csv_rows(result, root):
@@ -249,8 +267,18 @@ def save_event(result, output_dir, overwrite=False):
     if not isinstance(overwrite, bool):
         raise TypeError("overwrite must be boolean")
     _validate_result(result)
-    destination = _event_dir(result, output_dir)
-    if destination.exists() and not overwrite:
+    _check_export_names(f"{rid}.wav" for rid in result["recorder_ids"])
+    scenario_name = f"scenario_{_safe_id(result['scenario_id'])}"
+    event_name = f"event_{_safe_id(result['event_id'])}"
+    root = Path(output_dir)
+    _check_export_names((scenario_name,), root)
+    scenario_root = root / scenario_name
+    _check_export_names((event_name,), scenario_root)
+    return _write_event(result, scenario_root / event_name, overwrite)
+
+
+def _write_event(result, destination, overwrite):
+    if destination.exists() and (not overwrite or not destination.is_dir()):
         raise FileExistsError(destination)
     destination.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix=".simulok_", dir=destination.parent) as temp:
@@ -282,12 +310,20 @@ def simulate_scenario(scenario, output_dir=None, overwrite=False):
     scenario_root = None
     csv_file = None
     if output_dir is not None:
-        scenario_root = Path(output_dir) / f"scenario_{_safe_id(scenario['scenario_id'])}"
+        _check_export_names(f"{_safe_id(rid)}.wav" for rid in geometry)
+        scenario_name = f"scenario_{_safe_id(scenario['scenario_id'])}"
+        root = Path(output_dir)
+        _check_export_names((scenario_name,), root)
+        scenario_root = root / scenario_name
         csv_file = scenario_root / "recordings.csv"
-        if not overwrite and (csv_file.exists() or any(
-                (scenario_root / f"event_{_safe_id(event['event_id'])}").exists()
-                for event in scenario["events"])):
-            raise FileExistsError("Scenario export already contains results")
+        event_names = [f"event_{_safe_id(event['event_id'])}" for event in scenario["events"]]
+        _check_export_names([csv_file.name, *event_names], scenario_root)
+        destinations = [scenario_root / name for name in event_names]
+        for path in destinations:
+            if path.exists() and (not overwrite or not path.is_dir()):
+                raise FileExistsError(path)
+        if csv_file.exists() and (not overwrite or not csv_file.is_file()):
+            raise FileExistsError(csv_file)
         scenario_root.mkdir(parents=True, exist_ok=True)
     # Open output only while the iterator is active; do not keep past audio.
     if csv_file is None:
@@ -297,9 +333,10 @@ def simulate_scenario(scenario, output_dir=None, overwrite=False):
         with csv_file.open("w", newline="", encoding="utf-8") as file:
             writer = csv.DictWriter(file, fieldnames=_CSV_FIELDS, extrasaction="ignore")
             writer.writeheader()
-            for event in scenario["events"]:
+            for event, destination in zip(scenario["events"], destinations, strict=True):
                 result = _simulate(scenario, event, catalog, geometry, sample_rate)
-                save_event(result, output_dir, overwrite=overwrite)
+                _validate_result(result)
+                _write_event(result, destination, overwrite)
                 writer.writerows(_csv_rows(result, scenario_root))
                 file.flush()
                 yield result
