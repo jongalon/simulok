@@ -61,6 +61,37 @@ The source WAV must exist when `add_call()` is called.
 
 A mono WAV is copied byte for byte. For multichannel input, the catalog stores the first channel as a mono WAV. The original `Call` object remains unchanged.
 
+### Prepare a catalog
+
+Pass a finalized original catalog in schema 1 or 2 to `prepare_catalog()` from `simulok.audio_preparation`. Choose a new output directory outside the source catalog.
+
+```python
+from simulok.audio_preparation import prepare_catalog
+from simulok.call_catalog import CallCatalog
+
+original = CallCatalog.load("my_catalog")
+prepared = prepare_catalog(
+    original,
+    output_dir="my_prepared_catalog",
+    catalog_id="birds_prepared",
+    sample_rate=48000,
+    normalization="active_rms",
+    target_strategy="fixed",
+    target_level=0.1,
+)
+prepared.validate()
+```
+
+Preparation resamples mono signals to the requested rate with polyphase filtering when the input rate differs. The default output rate is 192 kHz. It then measures and scales each signal using one of these methods.
+
+| Method | Measurement |
+| --- | --- |
+| `active_rms` | RMS over the union of active intervals. Missing or empty intervals trigger a warning and fall back to global RMS for that call. |
+| `global_rms` | RMS over the full signal, including silence. |
+| `peak` | Maximum absolute sample value over the full signal. |
+
+The default `fixed` strategy uses a target of 0.1. The `mean`, `median`, and `p95` strategies derive a shared target from the measured call levels. Prepared WAVs are mono 32-bit floating point. Per-call metadata records the original and final rates, effective measurement method, measured level, target, and applied gain. The source catalog is preserved. Simulok performs no denoising during preparation.
+
 ## 4. Retrieving vocalizations
 
 ```python
@@ -117,6 +148,25 @@ call = Call(
 The `annotation_id` field in `provenance` is a convention for associating calls with stored annotation files.
 
 `CallCatalog` does not automatically extract intervals from Raven tables or verify the semantic relationship between their contents and individual calls.
+
+### Extract vocalizations using Raven selections
+
+Use `extract_audio_segments()` from `simulok.audio_extraction` to split a source WAV using a tab-delimited Raven table. The required columns are `Selection`, `Begin Time (s)`, and `End Time (s)`. Set `channel` to the zero-based input channel. The returned records and `extraction_manifest.csv` identify the source files, selection, channel, time and sample boundaries, sample rate, and output file. The extracted files retain the source sample rate and WAV subtype. Keep the manifest with your experiment and review its local paths before sharing it.
+
+```python
+from simulok.audio_extraction import extract_audio_segments
+
+extract_audio_segments(
+    "recordings/field_recording.wav",
+    "recordings/source_selections.txt",
+    "extracted",
+    channel=0,
+)
+```
+
+When creating a `Call` from an extracted WAV, record the source recording ID and the relevant selection or manifest in its provenance. Define any active intervals in the extracted WAV's time coordinates. A source selection starting at 12.5 s in the full recording begins at 0 s in its extracted clip.
+
+For batch import, `build_call_catalog(manifest_path, datasets_dir, output_dir, catalog_id)` in `simulok.catalog_builder` builds and finalizes an original catalog from a CSV selection list. Its columns are `call_id`, `dataset_id`, `species`, `audio_path`, and `annotation_path`, with optional `individual_id`. Paths are relative to the named dataset directory under `datasets_dir`. Leave the annotation value blank when unavailable. When supplied, use a Raven table whose times are relative to the corresponding excerpt. This CSV selection list is separate from the extraction manifest.
 
 ## 7. Portability
 

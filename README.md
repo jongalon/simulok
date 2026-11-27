@@ -11,7 +11,7 @@ Simulok is under active development. Version `0.1.0` is planned as the first rel
 - Configure recorder arrays, sources, and stationary events in two-dimensional scenarios. Save scenarios and set propagation or noise overrides for individual events.
 - Simulate individual events or full scenarios. Export synchronized floating-point WAV files for each recorder, event metadata as JSON, and a recording index as CSV for a full scenario export.
 
-The current free-field model assumes stationary sources and recorders at equal heights. It applies distance-based relative gains and integer-sample delays. Simulations can include seeded white Gaussian ambient noise.
+The current model uses stationary sources and recorders at equal heights, free-field propagation with integer-sample delays, and optional seeded white Gaussian noise. Moving sources, continuous event mixing, reverberation, and input denoising are outside this release scope. See the [model assumptions and limits](docs/QUICKSTART.md#model-assumptions-and-reproducibility).
 
 ## Installation from source
 
@@ -40,9 +40,16 @@ python -m pytest
 
 ## Run an example
 
+Follow the [quickstart](docs/QUICKSTART.md) to generate a tone, prepare a catalog, and export a complete simulation using Python. It creates its own input audio.
+
 Open the notebooks with the `simulok` environment as the Python kernel. Start with [E01 — Free-field propagation](notebooks/E01_free_field_compact.ipynb), which generates a synthetic chirp and runs a clean simulation. Then run [E02 — Ambient noise](notebooks/E02_ambient_noise_validation.ipynb), which uses the outputs of E01 as its reference.
 
 For a real-audio workflow, see [audio extraction](notebooks/audio_extraction.ipynb), [catalog building](notebooks/build_real_call_catalog.ipynb), and [catalog preparation](notebooks/build_real_calls_v2.ipynb). These notebooks expect local input audio or catalogs for their re-execution. A fresh clone includes the data attribution records. Input audio, local catalogs, and generated recordings are stored outside Git.
+
+## User guides
+
+- [Vocalizations and catalogs](docs/CALL_CATALOG.md) for Raven extraction, audio preparation, portability, and SHA-256 verification.
+- [Scenarios and results](docs/QUICKSTART.md#read-the-results) for export, interpretation, and adapting the quickstart.
 
 ## Repository layout
 
@@ -60,9 +67,15 @@ For a real-audio workflow, see [audio extraction](notebooks/audio_extraction.ipy
 - [Versioning decision matrix](docs/VERSIONING_MATRIX.md)
 - [Changelog](CHANGELOG.md)
 
-## License
+## Report a problem
 
-Simulok was developed by **Jonathan Gallego Londoño** at the **Universidad de Antioquia**, which holds the copyright in the project's own software and documentation. If you use Simulok in research, see [CITATION.cff](CITATION.cff) for the recommended citation.
+Open a [GitHub issue](https://github.com/jongalon/simulok/issues) with the Simulok and Python versions, your operating system, and the steps and error message. Use a small synthetic input when possible and remove private paths and restricted recordings.
+
+## Citation
+
+Simulok was developed by **Jonathan Gallego Londoño** at the **Universidad de Antioquia**, which holds the copyright in the project's own software and documentation. Cite the software using [CITATION.cff](CITATION.cff). For development runs, also record the exact commit and computing environment in your experiment records.
+
+## License
 
 Simulok's source code, original documentation, and notebook code are licensed under the [MIT License](LICENSE). External dependencies retain their own licenses. See the [third-party notices](THIRD_PARTY_NOTICES.md).
 

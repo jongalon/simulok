@@ -17,6 +17,8 @@ The entries below describe the development baseline for the planned first releas
 
 - Record SHA-256 checksums for stored WAV and annotation files in finalized catalog schema `2`. Scenario schema `3` binds the scenario to the prepared catalog metadata and checksums.
 
+- Add a runnable synthetic quickstart and update the call and catalog guides.
+
 ### Changed
 
 - Continue reading catalog schemas `0` and `1` and scenario schema `2`. These formats retain their original scope of verification. Scenarios built against prepared catalogs without checksums are saved as schema `2`.
