@@ -4,7 +4,7 @@ This file records notable changes to Simulok. Its format follows [Keep a Changel
 
 ## Unreleased
 
-## [0.1.0] (planned)
+## [0.1.0] - 2026-12-05
 
 ### Added
 

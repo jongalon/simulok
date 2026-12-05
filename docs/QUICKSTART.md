@@ -1,6 +1,6 @@
 # Quickstart
 
-Run a complete simulation with a synthetic tone and two recorders. The example creates its inputs locally. See the [installation instructions](../README.md#installation-from-source) to set up Simulok.
+Run a complete simulation with a synthetic tone and two recorders. The example creates its inputs locally. Install Simulok from PyPI by following the [installation instructions](../README.md#installation).
 
 In a working directory where `simulok-quickstart/` is available as a new directory, save the block below as `quickstart.py` and run `python quickstart.py`. For another run, choose a new value for `run`.
 

@@ -1,10 +1,12 @@
 # Simulok
 
-**Simulok** is a Python package for generating reproducible synthetic acoustic recordings for scientific research. It connects audio preparation, scenario configuration, and simulation so researchers can generate recordings under controlled acoustic conditions. Source localization and benchmark development are separate workflows.
+Simulok is a Python package for generating reproducible, synchronized synthetic acoustic recordings from spatially distributed recorder arrays. It enables researchers to simulate acoustic sources at known positions, configure recorder geometries, and control sound propagation and environmental noise.
+
+Designed primarily for bioacoustic research, Simulok facilitates the generation of datasets with known ground truth for developing, evaluating, and benchmarking acoustic source localization and individual recognition methods.
 
 ## Development status
 
-Simulok is under active development. Version `0.1.0` is planned as the first release.
+Simulok `0.1.0` was released on December 5, 2026. The project remains under active development.
 
 - Extract vocalizations from audio using Raven selection tables. Use `Call` to represent one vocalization and `CallCatalog` to store a portable collection with metadata and annotations.
 - Use `prepare_catalog()` to resample and normalize the vocalizations and save a reusable catalog of mono audio.
@@ -13,9 +15,29 @@ Simulok is under active development. Version `0.1.0` is planned as the first rel
 
 The current model uses stationary sources and recorders at equal heights, free-field propagation with integer-sample delays, and optional seeded white Gaussian noise. Moving sources, continuous event mixing, reverberation, and input denoising are outside this release scope. See the [model assumptions and limits](docs/QUICKSTART.md#model-assumptions-and-reproducibility).
 
-## Installation from source
+## Installation
 
-Simulok requires Python 3.11 or later. The commands below use Git and Conda. While the repository is private, authenticate to GitHub with an account that has access before cloning.
+Simulok requires Python 3.11 or later. Install it from [PyPI](https://pypi.org/project/simulok/).
+
+```bash
+python -m pip install simulok
+```
+
+To install version `0.1.0`, run the following command.
+
+```bash
+python -m pip install simulok==0.1.0
+```
+
+Check the installation and the installed version with the following command.
+
+```bash
+python -c "import simulok; from importlib.metadata import version; print(version('simulok'))"
+```
+
+### Installation from source
+
+For development, clone the repository and install Simulok in editable mode. The commands below use Git and Conda.
 
 ```bash
 git clone https://github.com/jongalon/simulok.git
@@ -25,11 +47,7 @@ conda activate simulok
 python -m pip install -e .
 ```
 
-The editable installation lets you import Simulok from the Conda environment while working on the checkout. Check the installation and the installed version with the following command.
-
-```bash
-python -c "import simulok; from importlib.metadata import version; print(version('simulok'))"
-```
+The editable installation lets you import Simulok from the Conda environment while working on the checkout.
 
 For the test runner and notebook kernel support, install the `dev` extra from the checkout root.
 
@@ -62,6 +80,7 @@ For a real-audio workflow, see [audio extraction](notebooks/audio_extraction.ipy
 
 ## Versioning and releases
 
+- [GitHub release v0.1.0](https://github.com/jongalon/simulok/releases/tag/v0.1.0)
 - [Versioning policy](VERSIONING.md)
 - [Release management guide](docs/RELEASE_GUIDE.md)
 - [Versioning decision matrix](docs/VERSIONING_MATRIX.md)
