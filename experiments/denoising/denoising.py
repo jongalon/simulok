@@ -3,6 +3,7 @@
 
 import numpy as np
 from scipy import signal
+from scipy.special import expit 
 
 
 def compute_stft(
@@ -96,3 +97,87 @@ def select_noise_frames(
         valid &= ~overlap
 
     return valid
+
+
+
+def spectral_gating_gain(
+    observed_power,
+    noise_power,
+    threshold_db=3.0,
+    softness_db=2.0,
+    max_attenuation_db=12.0,
+):
+    """Compute a stationary soft spectral gating mask.
+
+    The gain is determined by the local observed-to-noise
+    power ratio using a smooth sigmoid transition.
+    """
+    eps = np.finfo(np.float64).tiny
+
+    # Compute the local observed-to-noise power ratio in dB.
+    ratio_db = 10 * (
+        np.log10(np.maximum(observed_power, eps))
+        - np.log10(np.maximum(noise_power, eps))
+    )
+
+    # Use a smooth transition instead of a hard threshold.
+    gain = expit(
+        (ratio_db - threshold_db) / softness_db
+    )
+
+    # Limit attenuation to preserve weak signal components.
+    min_gain = 10 ** (-max_attenuation_db / 20)
+
+    return np.clip(gain, min_gain, 1.0)
+
+
+
+def wiener_gain(
+    observed_power,
+    noise_power,
+    max_attenuation_db=12.0,
+):
+    """Compute a spectral Wiener gain without power smoothing."""
+    eps = np.finfo(np.float64).tiny
+
+    # Estimate clean signal power under an additive noise model.
+    signal_power = np.maximum(
+        observed_power - noise_power, 0.0
+    )
+
+    # Compute the Wiener amplitude gain.
+    gain = signal_power / np.maximum(
+        signal_power + noise_power, eps
+    )
+
+    # Limit attenuation to preserve weak signal components.
+    min_gain = 10 ** (-max_attenuation_db / 20)
+
+    return np.clip(gain, min_gain, 1.0)
+
+
+
+def spectral_subtraction_gain(
+    observed_power,
+    noise_power,
+    subtraction_factor=1.0,
+    max_attenuation_db=12.0,
+):
+    """Compute an amplitude gain using power spectral subtraction."""
+    eps = np.finfo(np.float64).tiny
+
+    # Subtract the estimated noise power and prevent negative values.
+    signal_power = np.maximum(
+        observed_power - subtraction_factor * noise_power,
+        0.0,
+    )
+
+    # Convert the power ratio into an amplitude gain.
+    gain = np.sqrt(
+        signal_power / np.maximum(observed_power, eps)
+    )
+
+    # Limit attenuation to preserve weak signal components.
+    min_gain = 10 ** (-max_attenuation_db / 20)
+
+    return np.clip(gain, min_gain, 1.0)
