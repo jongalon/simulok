@@ -7,6 +7,7 @@ import numpy as np
 def generate_clean_signal(
     signal_type,
     sample_rate=48000,
+    harmonic=None,
 ):
     """Generate a synthetic acoustic signal with known active intervals.
 
@@ -15,6 +16,11 @@ def generate_clean_signal(
         S02: Harmonic AM sinusoid.
         S03: AM linear chirp.
         S04: Harmonic AM linear chirp.
+
+    harmonic : int or None
+        If None, generate the complete signal.
+        If 1, 2, or 3, generate only the selected harmonic
+        with its original relative amplitude.
 
     Returns
     -------
@@ -27,6 +33,12 @@ def generate_clean_signal(
 
     if signal_type not in valid_types:
         raise ValueError("Unknown signal type.")
+
+    if harmonic not in (None, 1, 2, 3):
+        raise ValueError("Unknown harmonic number.")
+
+    if harmonic in (2, 3) and signal_type in ("S01", "S03"):
+        raise ValueError("The selected signal has no higher harmonics.")
 
     duration = 2.0
     pulse_duration = 0.2
@@ -87,12 +99,31 @@ def generate_clean_signal(
                 f_start * t + 0.5 * chirp_rate * t**2
             )
 
-        pulse = np.sin(phase)
+        # pulse = np.sin(phase)
 
-        # Include weak harmonics at -20 and -40 dB.
-        if signal_type in ("S02", "S04"):
-            pulse += 0.1 * np.sin(2 * phase)
-            pulse += 0.01 * np.sin(3 * phase)
+        # # Include weak harmonics at -20 and -40 dB.
+        # if signal_type in ("S02", "S04"):
+        #     pulse += 0.1 * np.sin(2 * phase)
+        #     pulse += 0.01 * np.sin(3 * phase)
+
+        # Define the original relative harmonic amplitudes.
+        harmonic_amplitudes = {1: 1.0, 2: 0.1, 3: 0.01}
+
+        if harmonic is not None:
+
+            # Generate an isolated harmonic for fidelity analysis.
+            pulse = harmonic_amplitudes[harmonic] * np.sin(
+                harmonic * phase
+            )
+
+        else:
+
+            # Generate the complete reference signal.
+            pulse = np.sin(phase)
+
+            if signal_type in ("S02", "S04"):
+                pulse += 0.1 * np.sin(2 * phase)
+                pulse += 0.01 * np.sin(3 * phase)
 
         audio[start_idx:end_idx] = envelope * pulse
 
