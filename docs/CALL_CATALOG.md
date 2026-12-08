@@ -90,7 +90,69 @@ Preparation resamples mono signals to the requested rate with polyphase filterin
 | `global_rms` | RMS over the full signal, including silence. |
 | `peak` | Maximum absolute sample value over the full signal. |
 
-The default `fixed` strategy uses a target of 0.1. The `mean`, `median`, and `p95` strategies derive a shared target from the measured call levels. Prepared WAVs are mono 32-bit floating point. Per-call metadata records the original and final rates, effective measurement method, measured level, target, and applied gain. The source catalog is preserved. Simulok performs no denoising during preparation.
+The default `fixed` strategy uses a target of 0.1. The `mean`, `median`, and `p95` strategies derive a shared target from the measured call levels. Prepared WAVs are mono 32-bit floating point. Per-call metadata records the original and final rates, effective measurement method, measured level, target, and applied gain. The source catalog is preserved.
+
+### Optional denoising
+
+Denoising is disabled when `denoising` is omitted or set to `None`. Pass a
+dictionary to enable it. An empty dictionary uses the default configuration.
+
+```python
+denoised = prepare_catalog(
+    original,
+    output_dir="my_denoised_catalog",
+    catalog_id="birds_denoised",
+    sample_rate=48000,
+    denoising={
+        "method": "spectral_gating",
+        "max_attenuation_db": 6.0,
+    },
+)
+```
+
+| Option | Default | Applies to |
+| --- | --- | --- |
+| `method` | `"spectral_gating"` | Stationary soft spectral gating, `"wiener"`, or `"spectral_subtraction"` |
+| `max_attenuation_db` | `12.0` | All methods. Nonnegative cap on attenuation per time-frequency bin. |
+| `threshold_db` | `3.0` | Gating threshold for the observed-to-noise power ratio. |
+| `transition_db` | `2.0` | Positive gating transition scale in dB. |
+| `subtraction_factor` | `1.0` | Nonnegative scale for the estimated noise power in spectral subtraction. |
+| `window` | `"hann"` | Named SciPy window that supports reconstruction with the chosen hop. |
+| `nperseg`, `nfft`, `hop_length` | `1024`, `1024`, `256` | Window, FFT, and hop lengths in samples at the original sample rate. |
+| `guard_margin_s` | `0.01` | Nonnegative margin on each side of each active interval, in seconds. |
+| `min_noise_windows` | `5` | Minimum number of complete nonoverlapping noise windows. |
+
+Preparation loads the original mono audio, applies any requested denoising at
+the input rate, resamples, normalizes, and saves the prepared audio. Source WAVs,
+active intervals, and annotations are preserved.
+
+To estimate one stationary noise power per frequency bin, the denoiser averages
+the STFT power over frames whose entire window falls inside the original signal
+and outside the union of guarded active intervals. The minimum count considers
+only disjoint windows. Once that requirement is met, all eligible frames
+contribute to the average, including overlapping frames. The estimate uses the
+original time grid, excludes artificial padding, and uses no additional
+smoothing.
+
+Missing active intervals, insufficient background, a zero noise profile, or
+a signal shorter than the STFT window cause a warning. When denoising is
+skipped, the original samples proceed to resampling and normalization.
+Invalid settings and unexpected processing errors raise an exception.
+
+The catalog stores the supplied options in `preparation_config["denoising"]`.
+Each prepared call stores a record in `metadata["preparation"]["denoising"]`
+with `status` (`applied` or `skipped`), `config` (including the method and all
+applicable defaults), `input_sample_rate`, `valid_noise_frames`,
+`independent_noise_windows`, and `reason` when skipped. These are optional
+metadata fields in the existing catalog schema. Prepared catalogs created with
+denoising disabled omit both entries.
+
+The 12 dB default reflects a compromise measured on synthetic signals. The
+result depends on how well the selected frames represent background noise.
+Processing can introduce musical noise or attenuate weak harmonics.
+The original sample rate determines the time and frequency resolution of the
+fixed sample-based STFT settings. Performance on real vocalizations and the
+impact on acoustic localization and individual identification remain untested.
 
 ## 4. Retrieving vocalizations
 

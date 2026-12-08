@@ -4,6 +4,10 @@ This file records notable changes to Simulok. Its format follows [Keep a Changel
 
 ## Unreleased
 
+### Added
+
+- Add opt-in stationary spectral denoising to catalog preparation, with spectral gating, Wiener filtering, and power spectral subtraction. Record the effective settings and outcome for each call. See the [catalog preparation guide](docs/CALL_CATALOG.md#optional-denoising).
+
 ## [0.1.0] - 2026-12-05
 
 ### Added

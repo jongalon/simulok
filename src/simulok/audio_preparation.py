@@ -17,6 +17,7 @@ import soundfile as sf
 
 from simulok.call import Call
 from simulok.call_catalog import SCHEMA_VERSION, CallCatalog
+from simulok.denoising import _denoise, _resolve_denoising_config
 
 
 def resample_audio(audio, source_rate, target_rate):
@@ -187,8 +188,14 @@ def prepare_catalog(
     normalization="active_rms",
     target_strategy="fixed",
     target_level=0.1,
+    *,
+    denoising=None,
 ):
     """Create a persistent, reusable catalog of prepared mono WAV files.
+
+    Set denoising to a dictionary to enable stationary spectral processing
+    at the original sample rate before resampling and level normalization.
+    None preserves the standard preparation path.
 
     Process one vocalization at a time. Statistical target strategies use
     a measurement pass followed by a processing and persistence pass.
@@ -208,6 +215,8 @@ def prepare_catalog(
     if normalization not in {"active_rms", "global_rms", "peak"}:
         raise ValueError(f"Invalid normalization method: {normalization}")
 
+    denoising_config = _resolve_denoising_config(denoising)
+
     call_ids = catalog.list_calls()
     if not call_ids:
         raise ValueError("Cannot prepare an empty catalog")
@@ -222,9 +231,22 @@ def prepare_catalog(
 
     catalog.validate()
 
-    def load_and_measure(call):
-        """Load, resample, and measure one vocalization."""
+    def load_and_measure(call, *, warn_on_skip=False):
+        """Process one vocalization at its original rate before measuring."""
         audio, source_rate = call.load_audio()
+        denoising_result = None
+        if denoising_config is not None:
+            audio, denoising_result = _denoise(
+                audio, source_rate, call.active_intervals, denoising_config
+            )
+            if warn_on_skip and denoising_result["status"] == "skipped":
+                reason = denoising_result["reason"].replace("_", " ")
+                warnings.warn(
+                    f"{call.call_id}: denoising skipped ({reason})",
+                    RuntimeWarning,
+                    stacklevel=3,
+                )
+
         audio = resample_audio(audio, source_rate, sample_rate)
 
         method = normalization
@@ -245,7 +267,7 @@ def prepare_catalog(
                 f"{call.call_id}: measured amplitude must be positive"
             )
 
-        return audio, source_rate, method, level
+        return audio, source_rate, method, level, denoising_result
 
     def safe_name(value):
         """Create a portable filename component from catalog metadata."""
@@ -263,7 +285,7 @@ def prepare_catalog(
         levels = []
         for call_id in call_ids:
             call = catalog.get_call(call_id)
-            audio, _, _, level = load_and_measure(call)
+            audio, _, _, level, _ = load_and_measure(call)
             levels.append(level)
             del audio
 
@@ -299,6 +321,11 @@ def prepare_catalog(
             "target_level": float(target),
         }
 
+        if denoising_config is not None:
+            preparation_config["denoising"] = {
+                name: denoising_config[name] for name in denoising
+            }
+
         prepared = CallCatalog(
             catalog_id=catalog_id,
             catalog_path=staging,
@@ -317,7 +344,10 @@ def prepare_catalog(
         for call_id in call_ids:
             call = catalog.get_call(call_id)
 
-            audio, source_rate, method, level = load_and_measure(call)
+            # Emit skip warnings once, even when the target uses two passes.
+            audio, source_rate, method, level, denoising_result = load_and_measure(
+                call, warn_on_skip=True
+            )
 
             if normalization == "active_rms" and method == "global_rms":
                 warnings.warn(
@@ -381,6 +411,9 @@ def prepare_catalog(
                 "target_level": float(target),
                 "normalization_factor": float(factor),
             }
+
+            if denoising_result is not None:
+                metadata["preparation"]["denoising"] = denoising_result
 
             provenance = copy.deepcopy(call.provenance or {})
 
