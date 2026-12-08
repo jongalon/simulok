@@ -4,9 +4,17 @@ This file records notable changes to Simulok. Its format follows [Keep a Changel
 
 ## Unreleased
 
+## [0.2.0] - 2026-12-08
+
 ### Added
 
-- Add opt-in stationary spectral denoising to catalog preparation, with spectral gating, Wiener filtering, and power spectral subtraction. Record the effective settings and outcome for each call. See the [catalog preparation guide](docs/CALL_CATALOG.md#optional-denoising).
+- BL-009: Add opt-in stationary spectral denoising to catalog preparation, with soft spectral gating, Wiener filtering, and power spectral subtraction. Record each call's effective configuration and processing outcome in the existing catalog schema. See the [catalog preparation guide](docs/CALL_CATALOG.md#optional-denoising).
+- BL-024: Include the project README as the Markdown description on PyPI. Documentation links in that description resolve to GitHub.
+
+### Scientific impact
+
+- Catalog preparation applies denoising at the original sample rate before resampling and normalization. Denoising is disabled by default. When enabled with default settings, soft spectral gating limits per-bin attenuation to 12 dB, a compromise established on synthetic signals.
+- Results depend on how well the noise profile represents the background. Denoising can attenuate weak harmonics and introduce artifacts such as musical noise. Performance on real vocalizations and effects on acoustic localization and individual identification remain unvalidated.
 
 ## [0.1.0] - 2026-12-05
 

@@ -6,6 +6,6 @@ authors:
   - family-names: Gallego Londoño
     given-names: Jonathan
     affiliation: Universidad de Antioquia
-version: 0.1.0
+version: 0.2.0
 license: MIT
 repository-code: https://github.com/jongalon/simulok
