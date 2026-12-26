@@ -1,8 +1,16 @@
-# Notebook media notices
+# Notebooks
+
+Start with [Collection and CallCatalog](collection_and_call_catalog.ipynb) for a self-contained example with synthetic inputs.
+
+The [kiwi catalog notebook](kiwi_seed23_call_catalog.ipynb) uses the local `Kiwi_test_seed23` collection. Set `input_root` to its location to build the catalog. The notebook selects eight Raven-annotated calls from three individuals and saves the prepared catalog under `simulok_data/catalogs/kiwi_seed23_f1-f3/`. Git ignores the generated catalog. To review an existing catalog, run the configuration, verification, and plot cells.
+
+The examples that use original catalogs or event-based simulation describe the [published 0.2.0 workflow](https://github.com/jongalon/simulok/tree/v0.2.0/notebooks). Archiving these notebooks is scheduled for Milestone 05.
+
+## Notebook media notices
 
 The [MIT License](../LICENSE) applies to the original notebook code and documentation. The following notices apply to the media shown in notebook outputs.
 
-## Xeno-canto excerpts
+### Xeno-canto excerpts
 
 The audio previews and associated waveform and spectrogram plots in [audio_extraction.ipynb](audio_extraction.ipynb) are derived from [Walter Wallner, XC1177598](https://xeno-canto.org/1177598), *Anthus trivialis trivialis*. Xeno-canto lists an upstream 125 Hz low-cut filter applied by the recordist. Simulok extracted Raven selections 1–5 from channel 0 of the 44.1 kHz source and displayed the excerpts as 16-bit PCM WAV previews without level normalization. The previews and their associated plots are provided under [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/).
 
@@ -22,6 +30,6 @@ The catalog labels XC666024 as *Apteryx maxima*. The original recording page use
 
 If simulated media contains Xeno-canto excerpts, credit the recordist, link to the source and license, and describe the changes. Apply the ShareAlike terms to outputs that constitute adapted material. When redistributing a notebook or its outputs separately, include the relevant notice with that copy.
 
-## Fully artificial audio
+### Fully artificial audio
 
 The reference chirp in [E01_free_field_compact.ipynb](E01_free_field_compact.ipynb) and the three noisy simulated audio previews in [E02_ambient_noise_validation.ipynb](E02_ambient_noise_validation.ipynb) are generated from a synthetic chirp and, in E02, synthetic white Gaussian noise. Simulok provides these audio examples under [CC BY-NC 4.0](https://creativecommons.org/licenses/by-nc/4.0/) to the extent that applicable rights exist. Credit Simulok (Universidad de Antioquia) and identify the source notebook when sharing.

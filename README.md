@@ -6,34 +6,13 @@ Designed primarily for bioacoustic research, Simulok facilitates the generation 
 
 ## Development status
 
-Simulok `0.2.0` adds optional denoising during catalog preparation. The project remains under active development.
+The 0.3.0 development branch currently supports inspecting a species/individual collection, selecting vocalizations, and building a portable prepared catalog. The catalog workflow supports Raven annotations, optional native-rate spectral denoising, resampling, trimming, and RMS normalization.
 
-- Extract vocalizations from audio using Raven selection tables. Use `Call` to represent one vocalization and `CallCatalog` to store a portable collection with metadata and annotations.
-- Use `prepare_catalog()` to resample and normalize the vocalizations and save a reusable catalog of mono audio.
-- Configure recorder arrays, sources, and stationary events in two-dimensional scenarios. Save scenarios and set propagation or noise overrides for individual events.
-- Simulate individual events or full scenarios. Export synchronized floating-point WAV files for each recorder, event metadata as JSON, and a recording index as CSV for a full scenario export.
-
-The current model uses stationary sources and recorders at equal heights, free-field propagation with integer-sample delays, and optional seeded white Gaussian noise. Moving sources, continuous event mixing, and reverberation are outside this release scope. See the [model assumptions and limits](https://github.com/jongalon/simulok/blob/main/docs/QUICKSTART.md#model-assumptions-and-reproducibility).
-
-## Optional denoising
-
-Denoising is disabled by default. When enabled, `prepare_catalog()` processes
-audio at its original sample rate before resampling and normalization. The
-available methods are stationary soft spectral gating, spectral Wiener filtering,
-and power spectral subtraction. The default uses soft spectral gating with a
-12 dB maximum attenuation per time-frequency bin. See the
-[catalog preparation guide](https://github.com/jongalon/simulok/blob/main/docs/CALL_CATALOG.md#optional-denoising) for
-configuration, noise-frame selection, and conditions that skip denoising.
-
-The defaults reflect a compromise measured on synthetic signals. Results depend
-on how well the estimated noise profile represents the background. Processing
-can attenuate weak harmonics or introduce artifacts such as musical noise.
-Performance on real vocalizations and effects on acoustic localization and
-individual identification remain unvalidated.
+Use the [0.2.0 release documentation](https://github.com/jongalon/simulok/tree/v0.2.0) for the published event-based simulation workflow.
 
 ## Installation
 
-Simulok requires Python 3.11 or later. Install it from [PyPI](https://pypi.org/project/simulok/).
+Simulok requires Python 3.11 or later. Install the published release from [PyPI](https://pypi.org/project/simulok/).
 
 ```bash
 python -m pip install simulok
@@ -74,23 +53,18 @@ python -m pytest
 
 ## Run an example
 
-Follow the [quickstart](https://github.com/jongalon/simulok/blob/main/docs/QUICKSTART.md) to generate a tone, prepare a catalog, and export a complete simulation using Python. It creates its own input audio.
+Follow the [quickstart](docs/QUICKSTART.md) or open the [collection and catalog notebook](notebooks/collection_and_call_catalog.ipynb) with the `simulok` kernel. The notebook uses small synthetic inputs and demonstrates selecting calls, preparing audio, and reloading the relocated catalog.
 
-Open the notebooks with the `simulok` environment as the Python kernel. Start with [E01 — Free-field propagation](https://github.com/jongalon/simulok/blob/main/notebooks/E01_free_field_compact.ipynb), which generates a synthetic chirp and runs a clean simulation. Then run [E02 — Ambient noise](https://github.com/jongalon/simulok/blob/main/notebooks/E02_ambient_noise_validation.ipynb), which uses the outputs of E01 as its reference.
+For an example with real recordings and Raven tables, see the [kiwi catalog notebook](notebooks/kiwi_seed23_call_catalog.ipynb). Set its input path to your local copy of the collection.
 
-For a real-audio workflow, see [audio extraction](https://github.com/jongalon/simulok/blob/main/notebooks/audio_extraction.ipynb), [catalog building](https://github.com/jongalon/simulok/blob/main/notebooks/build_real_call_catalog.ipynb), and [catalog preparation](https://github.com/jongalon/simulok/blob/main/notebooks/build_real_calls_v2.ipynb). These notebooks expect local input audio or catalogs for their re-execution. A fresh clone includes the data attribution records. Input audio, local catalogs, and generated recordings are stored outside Git.
-
-## User guides
-
-- [Vocalizations and catalogs](https://github.com/jongalon/simulok/blob/main/docs/CALL_CATALOG.md) for Raven extraction, audio preparation, portability, and SHA-256 verification.
-- [Scenarios and results](https://github.com/jongalon/simulok/blob/main/docs/QUICKSTART.md#read-the-results) for export, interpretation, and adapting the quickstart.
+See the [catalog guide](docs/CALL_CATALOG.md) for the collection layout, Raven pairing, and preparation settings.
 
 ## Repository layout
 
 - `src/simulok/` — Python package source.
 - `tests/` — Automated tests.
 - `notebooks/` — Examples and validation experiments.
-- `docs/` — Technical references, including [Call](https://github.com/jongalon/simulok/blob/main/docs/CALL.md) and [CallCatalog](https://github.com/jongalon/simulok/blob/main/docs/CALL_CATALOG.md).
+- `docs/` — Technical references, including [Call](docs/CALL.md) and [CallCatalog](docs/CALL_CATALOG.md).
 - `simulok_data/` — Local input data and catalogs, alongside the tracked attribution records.
 - `outputs/` — Generated experiment and simulation files.
 
