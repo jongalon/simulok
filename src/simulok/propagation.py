@@ -1,9 +1,40 @@
 """Free-field acoustic propagation utilities."""
 
+from dataclasses import dataclass, field
 import math
 from numbers import Real
 
+from simulok._validation import position_2d, positive_real
 from simulok.geometry import validate_geometry
+
+
+@dataclass(frozen=True)
+class PropagationModel:
+    """Free-field travel time and capped spherical-spreading attenuation."""
+
+    speed_of_sound_m_s: float = 343.0
+    reference_distance_m: float = 1.0
+    model: str = field(default="free_field", init=False)
+
+    def __post_init__(self):
+        speed = positive_real("speed_of_sound_m_s", self.speed_of_sound_m_s)
+        reference = positive_real("reference_distance_m", self.reference_distance_m)
+        object.__setattr__(self, "speed_of_sound_m_s", speed)
+        object.__setattr__(self, "reference_distance_m", reference)
+
+    def calculate(self, source_position, recorder_position):
+        """Return distance in meters, travel time in seconds, and amplitude gain."""
+        sx, sy = position_2d("source position", source_position)
+        rx, ry = position_2d("recorder position", recorder_position)
+        distance = math.hypot(rx - sx, ry - sy)
+        if distance == 0.0:
+            raise ValueError("Source and recorder positions coincide")
+        delay = distance / self.speed_of_sound_m_s
+        reference = self.reference_distance_m
+        gain = reference / max(distance, reference)
+        if not math.isfinite(distance) or not math.isfinite(delay) or not 0 < gain <= 1:
+            raise ValueError("Free-field distance, delay, and gain must be representable")
+        return {"distance_m": distance, "delay_s": delay, "gain": gain}
 
 
 def calculate_free_field(
@@ -12,58 +43,22 @@ def calculate_free_field(
     sound_speed_m_s: float,
     reference_distance_m: float = 1.0,
 ) -> dict:
-    """Calculate free-field distances, absolute delays, and relative gains.
+    """Calculate distances, delays, and capped gains for a recorder geometry.
 
     Source and recorders are stationary and assumed to have equal heights.
-    Coordinates and reference distance are expressed in meters. Acoustic
-    propagation is spherical in three dimensions despite 2D input geometry.
-    Digital amplitudes are relative, not calibrated sound pressures.
-
-    The original recorder order is preserved. No audio is processed.
+    Propagation is spherical in three dimensions despite the 2D coordinates.
+    The recorder order is preserved.
     """
     validate_geometry(recorder_geometry)
-
-    if not isinstance(source_position, (tuple, list)) or len(source_position) != 2:
-        raise TypeError("source_position must contain exactly two coordinates")
-    for coordinate in source_position:
-        if isinstance(coordinate, bool) or not isinstance(coordinate, Real):
-            raise TypeError("source coordinates must be real numbers")
-        if not math.isfinite(coordinate):
-            raise ValueError("source coordinates must be finite")
-
-    for name, value in (
-        ("sound_speed_m_s", sound_speed_m_s),
-        ("reference_distance_m", reference_distance_m),
-    ):
-        if isinstance(value, bool) or not isinstance(value, Real):
-            raise TypeError(f"{name} must be a real number")
-        if not math.isfinite(value) or value <= 0:
-            raise ValueError(f"{name} must be finite and positive")
-
-    sx, sy = map(float, source_position)
-    speed = float(sound_speed_m_s)
-    reference = float(reference_distance_m)
-    receivers = {}
-
-    for recorder_id, (rx, ry) in recorder_geometry.items():
-        distance = math.hypot(float(rx) - sx, float(ry) - sy)
-        if distance == 0.0:
-            raise ValueError(f"Source and recorder {recorder_id} coincide")
-
-        delay = distance / speed
-        gain = reference / distance
-        if not all(math.isfinite(v) for v in (distance, delay, gain)):
-            raise ValueError(f"Non-finite propagation result for {recorder_id}")
-        receivers[recorder_id] = {
-            "distance_m": distance,
-            "delay_s": delay,
-            "gain": gain,
-        }
-
+    model = PropagationModel(sound_speed_m_s, reference_distance_m)
+    receivers = {
+        recorder_id: model.calculate(source_position, position)
+        for recorder_id, position in recorder_geometry.items()
+    }
     return {
-        "model": "free_field",
-        "sound_speed_m_s": speed,
-        "reference_distance_m": reference,
+        "model": model.model,
+        "sound_speed_m_s": model.speed_of_sound_m_s,
+        "reference_distance_m": model.reference_distance_m,
         "receivers": receivers,
     }
 

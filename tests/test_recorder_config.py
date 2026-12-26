@@ -1,144 +1,69 @@
-"""Tests for recorder configuration construction and geometry extraction."""
+"""Tests for recorder configuration and array geometry."""
 
+from dataclasses import replace
 import math
 
 import pytest
 
-from simulok.geometry import (
-    build_recorder_config,
-    extract_recorder_geometry,
-    generate_grid,
-    validate_geometry,
-)
+from simulok import Recorder, Scenario, circular_array, linear_array, recorders_from_coordinates, rectangular_array
 
 
-def test_build_config_from_grid():
-    geometry = generate_grid(2, 3, 20.0, 10.0)
-
-    config = build_recorder_config(geometry)
-
-    assert list(config) == list(geometry)
-    assert config == {
-        recorder_id: {"position": position}
-        for recorder_id, position in geometry.items()
-    }
-
-
-def test_round_trip_with_grid():
-    geometry = generate_grid(5, 5, 20.0, 20.0)
-
-    recovered = extract_recorder_geometry(build_recorder_config(geometry))
-
-    assert recovered == geometry
-    assert list(recovered) == list(geometry)
-    assert validate_geometry(recovered) is None
+def test_custom_coordinates_keep_explicit_ids_and_shared_settings():
+    recorders = recorders_from_coordinates(
+        {"north": (3, 4), "south": [0, -2]}, orientation_deg=90, gain_db=-3,
+    )
+    assert [recorder.recorder_id for recorder in recorders] == ["north", "south"]
+    assert [recorder.position for recorder in recorders] == [(3.0, 4.0), (0.0, -2.0)]
+    assert all(recorder.orientation_deg == 90 and recorder.gain_db == -3 for recorder in recorders)
+    recorders[1] = replace(recorders[1], gain_db=6)
+    assert recorders[0].gain_db == -3 and recorders[1].gain_db == 6
 
 
-def test_preserve_custom_ids_and_order():
-    geometry = {
-        "west": (-10.0, 5.0),
-        "central": (0.0, 0.0),
-        "east": (15.0, -2.0),
-    }
-
-    config = build_recorder_config(geometry)
-    recovered = extract_recorder_geometry(config)
-
-    assert list(config) == ["west", "central", "east"]
-    assert list(recovered) == list(geometry)
-    assert recovered == geometry
+def test_automatic_ids_skip_explicit_ids_without_mutating_input():
+    pending = Recorder([1, 2])
+    recorders = [pending, Recorder((2, 3), "r01"), Recorder((3, 4))]
+    scenario = Scenario(recorders)
+    assert pending.recorder_id is None
+    assert recorders[2].recorder_id is None
+    assert [recorder.recorder_id for recorder in scenario.recorders] == ["R02", "r01", "R03"]
+    recorders.clear()
+    assert len(scenario.recorders) == 3
 
 
-def test_config_independent_of_input_geometry():
-    # Coordinate lists are valid inputs under validate_geometry().
-    geometry = {"R01": [0.0, 0.0], "R02": [20.0, 0.0]}
-    config = build_recorder_config(geometry)
+def test_linear_circular_and_rectangular_arrays():
+    line = linear_array(3, 2, origin=(1, -1), angle_deg=90)
+    for recorder, xy in zip(line, [(1, -1), (1, 1), (1, 3)], strict=True):
+        assert recorder.position == pytest.approx(xy)
 
-    assert config["R01"]["position"] == (0.0, 0.0)
-    assert isinstance(config["R01"]["position"], tuple)
+    ring = circular_array(4, 2, center=(3, 4), start_angle_deg=90)
+    for recorder, xy in zip(ring, [(3, 6), (1, 4), (3, 2), (5, 4)], strict=True):
+        assert recorder.position == pytest.approx(xy)
 
-    geometry["R01"][0] = 5.0
-    assert config["R01"]["position"] == (0.0, 0.0)
-
-    config["R02"]["position"] = (30.0, 0.0)
-    assert geometry["R02"] == [20.0, 0.0]
-
-
-def test_extraction_does_not_modify_config():
-    config = {
-        "R01": {"position": [0.0, 0.0], "noise_gain_db": 10.0},
-        "R02": {"position": (20.0, 0.0), "custom": {"enabled": True}},
-    }
-    recovered = extract_recorder_geometry(config)
-
-    assert recovered == {"R01": (0.0, 0.0), "R02": (20.0, 0.0)}
-    assert config["R01"]["position"] == [0.0, 0.0]
-    assert config["R01"]["noise_gain_db"] == 10.0
-    assert config["R02"]["custom"] == {"enabled": True}
-
-    recovered["R01"] = (99.0, 99.0)
-    assert config["R01"]["position"] == [0.0, 0.0]
+    grid = rectangular_array(2, 2, 4, 6, origin=(1, 2))
+    assert [recorder.position for recorder in grid] == [(1, 2), (5, 2), (1, 8), (5, 8)]
+    assert [recorder.recorder_id for recorder in grid] == ["R01", "R02", "R03", "R04"]
 
 
-def test_additional_properties_are_ignored():
-    geometry = generate_grid(1, 2, 20.0, 20.0)
-    config = build_recorder_config(geometry)
-    config["R02"]["noise_gain_db"] = "not validated yet"
-    config["R02"]["future_setting"] = {"any": ["value"]}
-
-    assert extract_recorder_geometry(config) == geometry
-
-
-@pytest.mark.parametrize("geometry", [{}, {"R01": (0.0, 0.0), "R02": (0.0, 0.0)}])
-def test_build_rejects_invalid_geometry(geometry):
-    with pytest.raises(ValueError):
-        build_recorder_config(geometry)
-
-
-@pytest.mark.parametrize("invalid_input", [None, [], "geometry"])
-def test_build_rejects_non_dict(invalid_input):
-    with pytest.raises(TypeError):
-        build_recorder_config(invalid_input)
+@pytest.mark.parametrize("kwargs, message", [
+    ({"position": (1, 2, 3)}, "two coordinates"),
+    ({"position": (math.nan, 0)}, "finite"),
+    ({"position": (True, 0)}, "real number"),
+    ({"position": (0, 0), "orientation_deg": math.inf}, "finite"),
+    ({"position": (0, 0), "gain_db": 10_000}, "amplitude factor"),
+    ({"position": (0, 0), "recorder_id": "../R01"}, "recorder_id"),
+    ({"position": (0, 0), "recorder_id": "CON"}, "recorder_id"),
+])
+def test_invalid_recorder_fields_are_rejected(kwargs, message):
+    with pytest.raises((TypeError, ValueError), match=message):
+        Recorder(**kwargs)
 
 
-@pytest.mark.parametrize("invalid_input", [{}, {"R01": (0.0, 0.0)}, None, []])
-def test_extract_rejects_empty_or_non_config(invalid_input):
-    with pytest.raises((TypeError, ValueError)):
-        extract_recorder_geometry(invalid_input)
-
-
-def test_extract_rejects_missing_position():
-    with pytest.raises(ValueError, match="position"):
-        extract_recorder_geometry({"R01": {"noise_gain_db": 10.0}})
-
-
-@pytest.mark.parametrize(
-    "position",
-    [
-        None,
-        (0.0,),
-        (0.0, 1.0, 2.0),
-        (math.nan, 0.0),
-        (math.inf, 0.0),
-        (True, 0.0),
-        ("10", 0.0),
-    ],
-)
-def test_extract_rejects_invalid_position(position):
-    with pytest.raises((TypeError, ValueError)):
-        extract_recorder_geometry({"R01": {"position": position}})
-
-
-@pytest.mark.parametrize("recorder_id", ["", "   ", 1, None])
-def test_extract_rejects_invalid_id(recorder_id):
-    with pytest.raises((TypeError, ValueError)):
-        extract_recorder_geometry({recorder_id: {"position": (0.0, 0.0)}})
-
-
-def test_extract_rejects_duplicate_positions():
-    config = {
-        "R01": {"position": (0.0, 0.0)},
-        "R02": {"position": [0.0, 0.0]},
-    }
-    with pytest.raises(ValueError, match="Duplicate"):
-        extract_recorder_geometry(config)
+def test_recorders_require_unique_ids_and_nonempty_arrays():
+    with pytest.raises(ValueError, match="Duplicate recorder_id"):
+        Scenario([Recorder((0, 1), "R1"), Recorder((0, 2), "r1")])
+    with pytest.raises(ValueError, match="at least one recorder"):
+        Scenario([])
+    with pytest.raises(ValueError, match="radius_m"):
+        circular_array(4, 0)
+    with pytest.raises(ValueError, match="spacing_m"):
+        linear_array(2, -1)

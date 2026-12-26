@@ -6,7 +6,7 @@ Designed primarily for bioacoustic research, Simulok facilitates the generation 
 
 ## Development status
 
-The 0.3.0 development branch currently supports inspecting a species/individual collection, selecting vocalizations, and building a portable prepared catalog. The catalog workflow supports Raven annotations, optional native-rate spectral denoising, resampling, trimming, and RMS normalization.
+The 0.3.0 development branch currently supports inspecting a species/individual collection, selecting vocalizations, and building a portable prepared catalog. The catalog workflow supports Raven annotations, optional native-rate spectral denoising, resampling, trimming, and RMS normalization. It also supports constructing and validating recorder arrays, biological schedules, and session output settings.
 
 Use the [0.2.0 release documentation](https://github.com/jongalon/simulok/tree/v0.2.0) for the published event-based simulation workflow.
 
@@ -58,6 +58,8 @@ Follow the [quickstart](docs/QUICKSTART.md) or open the [collection and catalog 
 For an example with real recordings and Raven tables, see the [kiwi catalog notebook](notebooks/kiwi_seed23_call_catalog.ipynb). Set its input path to your local copy of the collection.
 
 See the [catalog guide](docs/CALL_CATALOG.md) for the collection layout, Raven pairing, and preparation settings.
+
+For session setup, use the [scenario guide](docs/SCENARIO.md) or the [scenario notebook](notebooks/scenario_and_simulation_config.ipynb).
 
 ## Repository layout
 
