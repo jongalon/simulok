@@ -67,11 +67,14 @@ class SimulationConfig:
 
 
 def validate_simulation(scenario, catalog, config):
-    """Validate the session inputs together, without creating recordings.
+    """Validate session inputs and read each scheduled waveform once."""
+    schedule = _validate_inputs(scenario, catalog, config)
+    for call in {call.call_id: call for _, _, call in schedule}.values():
+        _load_prepared_samples(call)
 
-    Reopen the prepared catalog to check its files and metadata. Read each
-    scheduled call once to catch invalid samples before rendering can begin.
-    """
+
+def _validate_inputs(scenario, catalog, config):
+    """Validate metadata and geometry and resolve events to prepared calls."""
     if not isinstance(scenario, Scenario):
         raise TypeError("scenario must be a Scenario")
     if not isinstance(catalog, CallCatalog):
@@ -101,7 +104,7 @@ def validate_simulation(scenario, catalog, config):
     # Allow one floating-point step for arithmetic at touching boundaries.
     duration = config.duration_actual_s
     boundary = math.nextafter(duration, math.inf)
-    referenced = {}
+    schedule = []
     for source in scenario.sources:
         identity = (source.species, source.individual_id)
         if identity not in known_identities:
@@ -135,10 +138,12 @@ def validate_simulation(scenario, catalog, config):
                     scenario.propagation_model.calculate(event.position, recorder.position)
                 except ValueError as error:
                     raise ValueError(f"{label} at recorder {recorder.recorder_id}: {error}") from error
-            referenced[event.call_id] = call
+            schedule.append((source, event, call))
+    return schedule
 
-    for call in referenced.values():
-        samples, _ = call.load_audio()
-        if not samples.any():
-            raise ValueError(f"{call.call_id}: prepared waveform has zero energy")
-        del samples
+
+def _load_prepared_samples(call):
+    samples, _ = call.load_audio()
+    if not samples.any():
+        raise ValueError(f"{call.call_id}: prepared waveform has zero energy")
+    return samples

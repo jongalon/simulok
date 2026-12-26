@@ -61,6 +61,8 @@ See the [catalog guide](docs/CALL_CATALOG.md) for the collection layout, Raven p
 
 For session setup, use the [scenario guide](docs/SCENARIO.md) or the [scenario notebook](notebooks/scenario_and_simulation_config.ipynb).
 
+To render and inspect a continuous session, use the [simulation guide](docs/SIMULATION.md) or the [session notebook](notebooks/continuous_session.ipynb).
+
 ## Repository layout
 
 - `src/simulok/` — Python package source.

@@ -4,6 +4,8 @@ Start with [Collection and CallCatalog](collection_and_call_catalog.ipynb) for a
 
 The [scenario and simulation configuration notebook](scenario_and_simulation_config.ipynb) sets up four recorders and two biological sources, validates the session inputs, and plots the geometry and emission timeline.
 
+The [continuous session notebook](continuous_session.ipynb) renders four synchronized recordings and explains the emission and arrival tables.
+
 The [kiwi catalog notebook](kiwi_seed23_call_catalog.ipynb) uses the local `Kiwi_test_seed23` collection. Set `input_root` to its location to build the catalog. The notebook selects eight Raven-annotated calls from three individuals and saves the prepared catalog under `simulok_data/catalogs/kiwi_seed23_f1-f3/`. Git ignores the generated catalog. To review an existing catalog, run the configuration, verification, and plot cells.
 
 The examples that use original catalogs or event-based simulation describe the [published 0.2.0 workflow](https://github.com/jongalon/simulok/tree/v0.2.0/notebooks). Archiving these notebooks is scheduled for Milestone 05.

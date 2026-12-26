@@ -19,6 +19,7 @@ from simulok.recorder import (
 from simulok.scenario import Scenario
 from simulok.simulation import SimulationConfig, validate_simulation
 from simulok.sources import Source
+from simulok.simulation_engine import SimulationEngine
 
 __all__ = [
     "CallCatalog",
@@ -28,6 +29,7 @@ __all__ = [
     "Recorder",
     "Scenario",
     "SimulationConfig",
+    "SimulationEngine",
     "Source",
     "build_call_catalog",
     "circular_array",
