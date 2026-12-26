@@ -6,6 +6,7 @@ from dataclasses import asdict
 from datetime import datetime, timezone
 import json
 import math
+from os.path import relpath
 from pathlib import Path
 import shutil
 import warnings
@@ -171,6 +172,15 @@ def _write_json(path, data):
                     encoding="utf-8")
 
 
+def _catalog_reference(catalog_path, session_directory):
+    try:
+        reference = Path(relpath(catalog_path, start=session_directory))
+    except ValueError:
+        # Windows cannot make a relative path between different drives.
+        reference = catalog_path
+    return reference.as_posix()
+
+
 class SimulationEngine:
     """Render one session per call to run, using a prepared catalog."""
 
@@ -240,7 +250,8 @@ class SimulationEngine:
         _write_json(directory / ".session.json.tmp", {
             "session_id": directory.name, "simulok_version": __version__,
             "created_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
-            "call_catalog_path": str(catalog.path), "catalog_sample_rate": rate,
+            "call_catalog_path": _catalog_reference(catalog.path, directory),
+            "catalog_sample_rate": rate,
             "catalog_target_rms_dbfs": catalog.target_rms_dbfs,
             "n_recorders": len(scenario.recorders), "n_sources": len(scenario.sources),
             "n_events": len(schedule), "n_samples_per_recording": count,

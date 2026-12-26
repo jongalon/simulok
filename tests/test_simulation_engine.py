@@ -4,6 +4,8 @@ import csv
 from dataclasses import replace
 import json
 import math
+import ntpath
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -11,7 +13,7 @@ from scipy.signal import resample_poly
 import soundfile as sf
 
 from simulok import (
-    Environment, Event, PropagationModel, Recorder, Scenario, SimulationConfig,
+    CallCatalog, Environment, Event, PropagationModel, Recorder, Scenario, SimulationConfig,
     SimulationEngine, Source, build_call_catalog, load_collection,
 )
 from simulok.simulation_engine import _encode
@@ -188,3 +190,65 @@ def test_existing_destination_and_failed_write(catalog, tmp_path, monkeypatch):
     with pytest.raises(OSError, match="simulated write failure"):
         engine.run(scenario, catalog, config, tmp_path / "failed")
     assert not (tmp_path / "failed").exists()
+
+
+
+def test_catalog_reference_follows_relocated_session_and_catalog(catalog, tmp_path, monkeypatch):
+    scenario = Scenario([Recorder((0, 0), "R1")], [source(catalog.list_calls()[0])],
+                        Environment(enabled=False), PropagationModel(RATE))
+    config = SimulationConfig(12 / RATE, RATE, output_subtype="FLOAT")
+    bundle = tmp_path / "bundle"
+    bundle.mkdir()
+    catalog = CallCatalog.load(catalog.path.rename(bundle / "catalog"))
+    session = SimulationEngine().run(scenario, catalog, config, bundle / "runs" / "session")
+    manifest = session / "session.json"
+    reference = json.loads(manifest.read_bytes())["call_catalog_path"]
+    assert reference == "../../catalog"
+    assert (manifest.parent / reference).resolve() == catalog.path
+
+    unrelated = tmp_path / "unrelated"
+    unrelated.mkdir()
+    monkeypatch.chdir(unrelated)
+    moved = bundle.rename(tmp_path / "relocated")
+    moved_manifest = moved / "runs" / "session" / "session.json"
+    moved_reference = json.loads(moved_manifest.read_bytes())["call_catalog_path"]
+    reopened = CallCatalog.load(moved_manifest.parent / moved_reference)
+    assert reopened.path == moved / "catalog"
+    assert [call.call_id for call in reopened.list_calls()] == [
+        call.call_id for call in catalog.list_calls()
+    ]
+
+
+def test_catalog_reference_falls_back_to_absolute_across_drives(catalog, tmp_path, monkeypatch):
+    scenario = Scenario([Recorder((0, 0), "R1")], [source(catalog.list_calls()[0])],
+                        Environment(enabled=False), PropagationModel(RATE))
+    config = SimulationConfig(12 / RATE, RATE, output_subtype="FLOAT")
+    engine = SimulationEngine()
+    relative = engine.run(scenario, catalog, config, tmp_path / "relative")
+
+    def different_drives(path, *, start):
+        assert path == catalog.path
+        assert start == (tmp_path / "absolute").resolve()
+        return ntpath.relpath("D:/catalog", start="C:/session")
+
+    monkeypatch.setattr("simulok.simulation_engine.relpath", different_drives)
+    absolute = engine.run(scenario, catalog, config, tmp_path / "absolute")
+    reference = json.loads((absolute / "session.json").read_bytes())["call_catalog_path"]
+    assert reference == catalog.path.as_posix()
+    assert Path(reference).is_absolute()
+    assert CallCatalog.load(absolute / reference).path == catalog.path
+
+    relative_audio, relative_rate = recording(relative)
+    absolute_audio, absolute_rate = recording(absolute)
+    assert relative_rate == absolute_rate == RATE
+    np.testing.assert_array_equal(relative_audio, absolute_audio)
+
+    for name in ("scenario.json", "simulation_config.json", "recordings.csv",
+                 "events.csv", "arrivals.csv"):
+        assert (relative / name).read_bytes() == (absolute / name).read_bytes()
+    first = json.loads((relative / "session.json").read_bytes())
+    second = json.loads((absolute / "session.json").read_bytes())
+    for key in ("session_id", "call_catalog_path", "created_at"):
+        first.pop(key)
+        second.pop(key)
+    assert first == second
