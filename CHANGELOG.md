@@ -4,6 +4,25 @@ This file records notable changes to Simulok. Its format follows [Keep a Changel
 
 ## Unreleased
 
+## [0.3.0] - 2026-12-28
+
+### Added
+
+- Add a collection-to-session workflow covering directory-based WAV and Raven selection, prepared call catalogs, physical scenarios, output settings, and continuous simulation.
+- Export synchronized mono recordings with session settings, emission timings, receiver arrival indices, and encoding diagnostics. Support WAV, AIFF, and FLAC lossless encodings.
+- Add a [synthetic end-to-end validation](notebooks/scientific_validation.ipynb) covering preparation, timing, attenuation, overlap, ambient noise, and encoding.
+
+### Changed
+
+- Replace the original/prepared catalog pipeline and event-by-event export with one prepared catalog and a continuous session. Catalogs, scenarios, and recording indexes from 0.2.0 retain their original format and use the 0.2.0 workflow.
+- Separate physical scenario settings from rendering settings. The nominal ambient SNR now references the prepared catalog's RMS target, and ambient noise continues across the whole session.
+- Archive the [0.2.0 notebooks](notebooks/archive/README.md) with their scientific results and attribution.
+
+### Scientific impact
+
+- Propagation uses capped free-field gain and rounds combined emission and travel time on the catalog grid. The recording grid may use a lower rate. The exported applied arrival index is on the catalog grid.
+- The model represents fixed microphones and stationary emissions in 2D, with ideal synchronization and independent white Gaussian ambient noise. Echoes, directionality, movement during an emission, and real-world localization performance are outside this validation.
+
 ## [0.2.0] - 2026-12-08
 
 ### Added
@@ -25,7 +44,7 @@ This file records notable changes to Simulok. Its format follows [Keep a Changel
 - Define and visualize 2D recorder geometry, individual sources, source positions, and stationary acoustic events.
 - Save and load scenario configurations with recorder settings and per-event propagation and noise overrides.
 - Simulate individual events or complete scenarios and export one floating-point WAV per recorder, JSON event metadata, and a CSV index for exported scenarios.
-- Add worked examples for free-field propagation and ambient noise in the [E01](notebooks/E01_free_field_compact.ipynb) and [E02](notebooks/E02_ambient_noise_validation.ipynb) notebooks.
+- Add worked examples for free-field propagation and ambient noise in the [E01](notebooks/archive/E01_free_field_compact.ipynb) and [E02](notebooks/archive/E02_ambient_noise_validation.ipynb) notebooks.
 
 - Record SHA-256 checksums for stored WAV and annotation files in finalized catalog schema `2`. Scenario schema `3` binds the scenario to the prepared catalog metadata and checksums.
 

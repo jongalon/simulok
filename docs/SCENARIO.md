@@ -62,3 +62,5 @@ The default output is 60 s at 48 kHz as WAV PCM_16, with execution seed 42. The 
 The effective session duration is `round(duration_s * sample_rate) / sample_rate`, with ties rounded to the even integer. Configurations that round to zero samples are invalid. Every emission must start within the effective duration and finish at or before its end. Boundary comparisons allow one floating-point step for roundoff when times touch. The validator checks every event against the catalog, its biological identity, the session duration, and the recorder positions. It reopens the catalog to check the WAV headers and reads each referenced call once to check its samples. The catalog is required even in an empty session because it defines the internal rate and ambient reference level.
 
 Validation produces no recordings or noise realizations. Output-directory checks and continuous signal generation belong to session rendering.
+
+The 0.3.0 objects describe a continuous session. Event-by-event scenario files from earlier releases use their original version.

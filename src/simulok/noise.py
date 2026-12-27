@@ -1,17 +1,9 @@
-"""Reference signal power and reproducible independent Gaussian noise.
-
-Noise power refers to the prepared call before free-field propagation.
-Spatial correlation and event/recorder seed assignment belong to later modules.
-"""
+"""Noise power conversion and reproducible Gaussian sampling utilities."""
 
 import math
 from numbers import Integral, Real
 
 import numpy as np
-import soundfile as sf
-
-from simulok.audio_preparation import calculate_rms
-from simulok.call import Call
 
 
 def _positive_finite(name: str, value: Real) -> float:
@@ -22,54 +14,6 @@ def _positive_finite(name: str, value: Real) -> float:
     if not math.isfinite(result) or result <= 0.0:
         raise ValueError(f"{name} must be finite and positive")
     return result
-
-
-def calculate_reference_power(call: Call) -> float:
-    """Measure the digital mean-square reference power of a prepared call.
-
-    Use the effective preparation measurement method. ``active_rms`` measures
-    the union of active intervals; ``global_rms`` and ``peak`` use the full WAV.
-    This function checks preparation metadata but cannot independently prove
-    the call belongs to a finalized prepared catalog.
-    """
-    if not isinstance(call, Call):
-        raise TypeError("call must be a Call")
-    if not isinstance(call.metadata, dict):
-        raise ValueError("call must have preparation metadata")
-    preparation = call.metadata.get("preparation")
-    if not isinstance(preparation, dict):
-        raise ValueError("call must have preparation metadata")
-
-    method = preparation.get("measurement_method")
-    if method not in ("active_rms", "global_rms", "peak"):
-        raise ValueError("Invalid preparation measurement_method")
-
-    expected_rate = preparation.get("sample_rate")
-    if (isinstance(expected_rate, (bool, np.bool_))
-            or not isinstance(expected_rate, Integral) or expected_rate <= 0):
-        raise ValueError("Invalid preparation sample_rate")
-
-    info = sf.info(call.audio_path)
-    if info.format != "WAV" or info.subtype != "FLOAT" or info.channels != 1:
-        raise ValueError("Prepared audio must be mono FLOAT WAV")
-    if info.samplerate != expected_rate:
-        raise ValueError("WAV sample rate differs from preparation metadata")
-
-    audio, sample_rate = call.load_audio()
-    if np.asarray(audio).ndim != 1:
-        raise ValueError("Prepared audio must be mono")
-    if method == "active_rms":
-        if not call.active_intervals:
-            raise ValueError("active_rms requires active intervals")
-        rms = calculate_rms(audio, sample_rate, call.active_intervals)
-    else:
-        # Peak normalization still uses global mean-square reference power.
-        rms = calculate_rms(audio)
-
-    power = rms * rms
-    if not math.isfinite(power) or power <= 0.0:
-        raise ValueError("Reference power must be finite and positive")
-    return float(power)
 
 
 def calculate_noise_power(reference_power: float, snr_ref_db: float) -> float:

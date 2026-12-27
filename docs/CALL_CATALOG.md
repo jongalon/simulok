@@ -76,3 +76,5 @@ prepared_catalog/
 `audio_path` is relative to the catalog root. `original_audio_path` is relative to the absolute source collection recorded as `collection_path`. Both original references are descriptive. Move the entire catalog directory together and reload it with `CallCatalog.load(path)`. Loading reads the metadata and validates the prepared WAV headers. A [call record](CALL.md) loads its samples on demand.
 
 Simulok stages the prepared files before claiming the output directory and writes the catalog descriptor last. Ordinary publication failures are rolled back. Following an interrupted process, an incomplete output directory can be discarded and the build rerun. Existing destination directories are rejected.
+
+The preparation API and saved schema are specific to 0.3.0. To open older catalogs, use their corresponding Simulok version.
