@@ -1,122 +1,88 @@
 # Quickstart
 
-Run a complete simulation with a synthetic tone and two recorders. The example creates its inputs locally. Install Simulok from PyPI by following the [installation instructions](../README.md#installation).
+This example creates a synthetic vocalization and renders two synchronized mono recordings. It requires an installed Simulok 0.3.0 and writes only to a temporary directory.
 
-In a working directory where `simulok-quickstart/` is available as a new directory, save the block below as `quickstart.py` and run `python quickstart.py`. For another run, choose a new value for `run`.
+## Prepare a CallCatalog
+
+The source WAV is stored under species and individual directories. Its paired Raven table describes one active interval on the first channel.
 
 ```python
+import csv
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 import numpy as np
 import soundfile as sf
 
-from simulok.audio_preparation import prepare_catalog
-from simulok.call import Call
-from simulok.call_catalog import CallCatalog
-from simulok.events import generate_events
-from simulok.geometry import build_recorder_config
-from simulok.scenario import build_scenario, load_scenario, save_scenario
-from simulok.simulation import simulate_scenario
-from simulok.sources import build_sources
-
-run = Path("simulok-quickstart")
-run.mkdir()
-
-# Generate a 1 kHz tone with a smooth envelope and add silence on both sides.
-source_rate = 24000
-time = np.arange(source_rate // 2) / source_rate
-tone = 0.4 * np.sin(2 * np.pi * 1000 * time) * np.hanning(time.size)
-source_wav = run / "tone.wav"
-sf.write(source_wav, np.pad(tone, source_rate // 10), source_rate, subtype="FLOAT")
-
-# Define the active interval in seconds from the start of the source WAV.
-original = CallCatalog("original", run / "original")
-original.add_call(
-    Call(
-        "tone_001",
-        source_wav,
-        species="Synthetic tone",
-        individual_id="source_01",
-        source_recording_id="generated_tone",
-        active_intervals=[(0.1, 0.6)],
-    )
-)
-original.finalize()
-
-# Resample to the simulation rate and scale the active RMS to 0.1.
-sample_rate = 48000
-prepared = prepare_catalog(
-    original,
-    output_dir=run / "prepared",
-    catalog_id="prepared",
-    sample_rate=sample_rate,
-    normalization="active_rms",
-    target_strategy="fixed",
-    target_level=0.1,
-)
-prepared.validate()
-
-# Geometry uses (x, y) coordinates in meters.
-recorders = build_recorder_config({"R01": (0, 0), "R02": (0, 4)}, sample_rate)
-sources = build_sources(prepared)
-positions = {"P001": (3, 0)}
-events = generate_events(prepared, sources, positions)
-scenario = build_scenario(
-    scenario_id="tone_demo",
-    catalog=prepared,
-    sources=sources,
-    positions=positions,
-    events=events,
-    recorders=recorders,
-    propagation={
-        "model": "free_field",
-        "sound_speed_m_s": 343.0,
-        "reference_distance_m": 1.0,
-    },
-    noise={"model": "white_gaussian", "snr_ref_db": 30.0, "seed": 42},
-    recording={"pre_roll_s": 0.1, "post_roll_s": 0.2},
+from simulok import (
+    CallCatalog, Environment, Event, Scenario, SimulationConfig, SimulationEngine,
+    Source, build_call_catalog, load_collection, recorders_from_coordinates,
 )
 
-# Reload the saved scenario to check its reference to the prepared catalog.
-scenario_file = save_scenario(scenario, run / "scenario")
-scenario = load_scenario(scenario_file)
+demo = TemporaryDirectory(prefix="simulok-quickstart-")
+root = Path(demo.name)
+collection_path = root / "calls"
+folder = collection_path / "Example_species" / "I01"
+folder.mkdir(parents=True)
 
-# Consume the iterator to finish writing every event and the CSV index.
-for result in simulate_scenario(scenario, output_dir=run / "outputs"):
-    print(f"{result['event_id']}: {result['sample_rate']} Hz")
-    for recorder_id, info in result["metadata"]["recorders"].items():
-        print(
-            f"{recorder_id}: {info['distance_m']:.1f} m, "
-            f"arrival {info['arrival_start_s']:.6f} s, "
-            f"relative gain {info['gain']:.3f}"
-        )
+input_rate = 48_000
+duration_s = 0.2
+time = np.arange(round(duration_s * input_rate)) / input_rate
+test_call = 0.25 * np.sin(2 * np.pi * 2000 * time) * np.hanning(time.size)
+sf.write(folder / "call.wav", test_call, input_rate, subtype="FLOAT")
+(folder / "call.Table.1.selections.txt").write_text(
+    "Selection\tChannel\tBegin Time (s)\tEnd Time (s)\n"
+    f"1\t1\t0\t{duration_s}\n",
+    encoding="utf-8",
+)
+
+collection = load_collection(collection_path)
+selection = collection.select(species=["Example_species"], individual_ids=["I01"])
+build_call_catalog(selection, root / "catalog")
+catalog = CallCatalog.load(root / "catalog")
+call = catalog.list_calls()[0]
 ```
 
-## Read the results
+The catalog defaults to mono FLOAT WAV at 192 kHz and an RMS target of −15 dBFS. See the [catalog guide](CALL_CATALOG.md) for selection, margin handling, and denoising.
 
-Open `simulok-quickstart/outputs/scenario_tone_demo/recordings.csv`. It has one row per event and recorder. Resolve `wav_path` relative to the scenario's export directory. In `event_E001/`, the two mono floating-point WAVs share a sample rate, length, and time origin. The same directory holds `metadata.json`.
+## Specify and render a session
 
-| JSON fields | Use |
-| --- | --- |
-| `identity`, `recorders` | Relate each WAV to its recorder and to the scenario, event, source, and call IDs. Recorder entries include distance in meters, linear gain, analytic and applied delays, and arrival times. |
-| `recording` | Read the sample rate in Hz, sample count, duration, and emission start. Emission and arrival timestamps are in seconds from the first sample of the event recording. |
-| `acoustics`, `recorders` | Read effective models and per-event settings, reference signal power, expected noise power, the base noise seed, and the derived recorder seeds. Powers are in squared digital amplitude units. |
-| `simulok_version`, `result_schema_version` | Identify the installed package version and result format. Catalogs and scenarios record separate schema versions in their saved JSON. |
+A `Scenario` defines physical conditions and emission schedules. A `SimulationConfig` sets the duration, sample rate, and encoding of the recordings. The engine validates both against the prepared catalog before rendering. The two emissions below represent the same animal calling from different positions.
 
-In this run, R01 is 3 m from the source, with gain 1/3. R02 is 5 m away, with gain 1/5, and receives a weaker and later copy of the tone. Use `arrival_start_s` for the arrival applied on the sample grid.
+```python
+recorders = recorders_from_coordinates({"R01": (0, 0), "R02": (20, 0)})
+source = Source(
+    source_id="S01",
+    species=call.species,
+    individual_id=call.individual_id,
+    event_schedule=[
+        Event(call.call_id, position=(6, 4), start_time_s=0.25),
+        Event(call.call_id, position=(12, 5), start_time_s=1.0),
+    ],
+)
+scenario = Scenario(
+    recorders=recorders,
+    sources=[source],
+    environment=Environment(enabled=True, reference_snr_db=35),
+)
+config = SimulationConfig(duration_s=2.0, sample_rate=48_000, seed=42)
+session = SimulationEngine().run(scenario, catalog, config, root / "session")
+```
 
-## Adapt the example
+## Read the recordings and arrival times
 
-Keep recorder and source positions in meters and event timing and recording padding in seconds. Use `generate_grid(rows, cols, spacing_x, spacing_y)` for regular recorder geometry or `generate_source_positions()` for generated source positions. Use `noise={"model": "none"}` for a clean recording. With the white Gaussian model in the example, pass `event_overrides={"E001": {"noise": {"snr_ref_db": 20.0}}}` to `build_scenario()` to change the reference SNR for that event.
+```python
+with (session / "recordings.csv").open(encoding="utf-8", newline="") as file:
+    for row in csv.DictReader(file):
+        samples, rate = sf.read(session / row["audio_path"])
+        print(f"{row['recorder_id']}: {len(samples):,} mono samples at {rate:,} Hz")
 
-Use the [catalog guide](CALL_CATALOG.md) to prepare your own audio. Keep the saved scenario and its prepared catalog in the same relative layout when moving them. On reload, a scenario saved with a catalog fingerprint checks the catalog content it references. See [catalog and scenario integrity](CALL_CATALOG.md#9-catalog-and-scenario-integrity) for verification and legacy formats.
+with (session / "arrivals.csv").open(encoding="utf-8", newline="") as file:
+    for row in csv.DictReader(file):
+        arrival = float(row["arrival_time_effective_s"])
+        print(f"{row['source_id']}/{row['event_id']} at {row['recorder_id']}: {arrival:.6f} s")
+```
 
-Consume the simulation iterator to completion so the full export and its CSV are written. Use a new output directory for each run. `overwrite=True` replaces matching event directories and rewrites the CSV for a full export. Older directories for events outside that run can remain. An interrupted run can leave partial output. Simulok provides no built-in checksum verification for exported results.
+Expect two PCM_16 WAVs of 96,000 samples each, two emission rows, and four arrival rows. The WAVs share a time origin. An effective arrival is measured on the internal catalog grid. The WAV samples are on the output grid.
 
-## Model assumptions and reproducibility
-
-The two-dimensional geometry assumes stationary sources and recorders at equal heights. At distance $d>0$, free-field spherical spreading applies linear gain $g=d_\mathrm{ref}/d$. The analytic delay is $d/c$ seconds, with sound speed $c$ in m/s. At sample rate $f_s$, the applied delay is $\mathrm{round}(f_s d/c)$ samples. The model omits reverberation and fractional-sample delays.
-
-White Gaussian noise uses independent pseudorandom draws by recorder. For prepared-signal mean-square reference power $P_\mathrm{ref}$ and reference SNR $S_\mathrm{ref}$ in dB, expected noise power is $P_\mathrm{ref}10^{-S_\mathrm{ref}/10}$. The corresponding predicted received SNR over the same signal window is $S_\mathrm{ref}+20\log_{10}(g)$ dB. Finite noise realizations can differ from that prediction. [Normalization](CALL_CATALOG.md#prepare-a-catalog) sets digital levels. Expressing them as sound pressure levels requires external calibration.
-
-Run [E01](../notebooks/E01_free_field_compact.ipynb) before [E02](../notebooks/E02_ambient_noise_validation.ipynb), which uses its outputs. Both use synthetic audio and check the implementation under controlled conditions. Keep the catalog, scenario, and seeds for reruns. Record the package artifact or development commit and computational environment externally, since environment changes can affect numerical results.
+To keep a session, choose a fresh persistent output directory and keep the prepared catalog at a stable location relative to it. See the [scenario guide](SCENARIO.md), [simulation guide](SIMULATION.md), and [continuous session notebook](../notebooks/continuous_session.ipynb) for the remaining settings and metadata.

@@ -3,8 +3,7 @@
 Plots use event IDs and the reusable source-position coordinates. They do not
 imply event timing, trajectories, or simultaneous sound production.
 
-Call ``validate_events(events, catalog, sources, positions)`` before plotting
-when working with externally constructed or untrusted event lists.
+These helpers use the event and position dictionaries from Simulok 0.2.0.
 """
 
 from collections import Counter

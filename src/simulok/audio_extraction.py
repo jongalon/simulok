@@ -305,3 +305,65 @@ def extract_audio_segments(
         writer.writerows(records)
 
     return records
+
+
+
+def load_raven_interval(file_path, *, duration_s, sample_rate):
+    """Read one distinct channel-1 selection from a paired Raven table.
+
+    Rows for the same selection in different views may supply complementary
+    frequency bounds. Conflicting bounds are rejected.
+    """
+    required = {"Selection", "Channel", "Begin Time (s)", "End Time (s)"}
+    selection_key = None
+    bounds = {"Low Freq (Hz)": None, "High Freq (Hz)": None}
+    with Path(file_path).open("r", encoding="utf-8-sig", newline="") as file:
+        reader = csv.DictReader(file, delimiter="\t")
+        columns = reader.fieldnames or []
+        if not required.issubset(columns) or len(set(columns)) != len(columns):
+            raise ValueError(f"{file_path}: empty Raven table or invalid column headers")
+
+        for row in reader:
+            try:
+                channel = int(row["Channel"])
+                if channel < 1:
+                    raise ValueError("Channel must be positive")
+                if channel != 1:
+                    continue
+                if None in row:
+                    raise ValueError("malformed channel-1 row")
+
+                selection = int(row["Selection"])
+                start = float(row["Begin Time (s)"])
+                end = float(row["End Time (s)"])
+                if selection < 1:
+                    raise ValueError("Selection must be positive")
+                if not (
+                    math.isfinite(start) and math.isfinite(end)
+                    and 0 <= start < end <= duration_s
+                ):
+                    raise ValueError("expected finite, ordered selection times within the WAV")
+                key = (selection, start, end)
+                if selection_key is not None and key != selection_key:
+                    raise ValueError("provide exactly one distinct channel-1 selection")
+                selection_key = key
+
+                for field, previous in bounds.items():
+                    raw = (row.get(field) or "").strip()
+                    if not raw:
+                        continue
+                    frequency = float(raw)
+                    if not math.isfinite(frequency) or not 0 <= frequency <= sample_rate / 2:
+                        raise ValueError(f"{field} must be within the WAV's frequency range")
+                    if previous is not None and frequency != previous:
+                        raise ValueError(f"conflicting {field} values across Raven views")
+                    bounds[field] = frequency
+            except (TypeError, ValueError) as error:
+                raise ValueError(f"{file_path}, line {reader.line_num}: {error}") from error
+
+    if selection_key is None:
+        raise ValueError(f"{file_path}: Raven table is empty or has no channel-1 selection")
+    low, high = bounds.values()
+    if low is not None and high is not None and low > high:
+        raise ValueError(f"{file_path}: Low Freq (Hz) exceeds High Freq (Hz)")
+    return (*selection_key[1:], low, high)

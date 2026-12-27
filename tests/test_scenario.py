@@ -1,215 +1,227 @@
-"""Focused integration tests for portable scenario descriptions."""
+"""End-to-end validation of physical scenarios and output settings."""
 
-from copy import deepcopy
-import hashlib
-import json
-import shutil
+from dataclasses import replace
+import math
 
 import numpy as np
 import pytest
 import soundfile as sf
 
-from simulok.call import Call
-from simulok.call_catalog import CallCatalog
-from simulok.events import generate_events
-from simulok.geometry import build_recorder_config
-from simulok.scenario import (build_scenario, validate_scenario, save_scenario,
-                              load_scenario, resolve_event_config)
-from simulok.sources import build_sources
+from simulok import (
+    Environment,
+    Event,
+    PropagationModel,
+    Recorder,
+    Scenario,
+    SimulationConfig,
+    Source,
+    build_call_catalog,
+    load_collection,
+    validate_simulation,
+)
 
 
 @pytest.fixture
-def setup(tmp_path):
-    catalog = CallCatalog("prepared", tmp_path / "assets" / "prepared",
-                          catalog_type="prepared",
-                          source_catalog={"catalog_id": "original", "relative_path": "../original"},
-                          preparation_config={"sample_rate": 16000})
-    audio = tmp_path / "sample.wav"
-    sf.write(audio, np.ones(128, dtype=np.float32) * 0.01, 16000, subtype="FLOAT")
-    catalog.add_call(Call("C01", audio, species="Athene noctua", individual_id="owl_07"))
-    catalog.finalize()
-    catalog = CallCatalog.load(catalog.catalog_path)
-    sources = build_sources(catalog)
-    positions = {"P001": (5., 5.), "P002": (8., 8.)}
-    events = generate_events(catalog, sources, positions)
-    recorders = build_recorder_config({"R01": (0., 0.), "R02": (10., 0.)},
-                                      sample_rate=16000)
-    propagation = {"model": "free_field", "sound_speed_m_s": 343.,
-                   "reference_distance_m": 1.}
-    noise = {"model": "white_gaussian", "snr_ref_db": 15., "seed": 42}
-    scenario = build_scenario("S001", catalog, sources, positions, events,
-                              recorders, propagation, noise)
-    return catalog, scenario
+def prepared(tmp_path):
+    root = tmp_path / "collection"
+    for species, frames in (("Owls", 1600), ("Tits", 800)):
+        folder = root / species / "P01"
+        folder.mkdir(parents=True)
+        path = folder / "call.wav"
+        sf.write(path, np.full(frames, 0.1, dtype=np.float32), 8_000, subtype="FLOAT")
+        path.with_name("call.Table.1.selections.txt").write_text(
+            "Selection\tChannel\tBegin Time (s)\tEnd Time (s)\n"
+            f"1\t1\t0\t{frames / 8_000}\n",
+            encoding="utf-8",
+        )
+    return build_call_catalog(load_collection(root), tmp_path / "catalog", sample_rate=8_000)
 
 
-def test_build_and_independence(setup):
-    catalog, scenario = setup
-    assert scenario["catalog"]["catalog_id"] == catalog.catalog_id
-    assert scenario["recorders"]["R01"]["sample_rate"] == 16000
-    assert validate_scenario(scenario) is None
-    original = deepcopy(scenario)
-    config = resolve_event_config(scenario, "E001")
-    config["noise"]["seed"] = 123
-    assert scenario == original
+def event(call, start, position=(8, 6)):
+    return Event(call.call_id, position, start)
 
 
-def test_overrides_and_switching_models(setup):
-    _, scenario = setup
-    scenario["event_overrides"] = {
-        "E001": {"noise": {"model": "none"},
-                 "propagation": {"sound_speed_m_s": 340.}},
-        "E002": {"noise": {"snr_ref_db": 5.}},
-    }
-    validate_scenario(scenario)
-    assert resolve_event_config(scenario, "E001")["noise"] == {"model": "none"}
-    assert resolve_event_config(scenario, "E002")["noise"]["seed"] == 42
-    scenario["noise"] = {"model": "none"}
-    scenario["event_overrides"] = {"E001": {"noise": {
-        "model": "white_gaussian", "snr_ref_db": 5., "seed": 11}}}
-    assert resolve_event_config(scenario, "E001")["noise"]["seed"] == 11
+def source_for(call, *events, source_id="S1"):
+    return Source(source_id, call.species, call.individual_id, list(events))
 
 
-@pytest.mark.parametrize("change", [
-    lambda s: s["events"][0].update(source_id="unknown"),
-    lambda s: s["events"][0].update(call_id="missing"),
-    lambda s: s["positions"].update(P001=(0., 0.)),
-    lambda s: s["recorders"]["R01"].update(sample_rate=8000),
-    lambda s: s["noise"].update(snr_ref_db=float("nan")),
-    lambda s: s["propagation"].update(reference_distance_m=0),
-    lambda s: s["event_overrides"].update(MISSING={"noise": {"model": "none"}}),
-    lambda s: s["event_overrides"].update(E001={"propagation": {"model": "free_field"}}),
+def test_scenario_keeps_physics_separate_and_sorts_events_without_mutating_input(prepared):
+    owl, tit = prepared.list_calls()
+    late, early = event(owl, 0.3, (9, 6)), event(owl, 0.1)
+    schedule = [late, early]
+    first = Source("S1", owl.species, owl.individual_id, schedule)
+    second = source_for(tit, event(tit, 0.1), source_id="S2")
+    sources = [first, second]
+    scenario = Scenario([Recorder((0, 0)), Recorder((20, 0), "East")], sources)
+    config = SimulationConfig(duration_s=0.5, sample_rate=8_000)
+
+    assert [event.start_time_s for event in first.event_schedule] == [0.1, 0.3]
+    assert [event.event_id for event in first.event_schedule] == ["E001", "E002"]
+    assert schedule == [late, early] and late.event_id is None and early.event_id is None
+    assert second.event_schedule[0].event_id == "E001"
+    sources.clear()
+    schedule.clear()
+    assert len(scenario.sources) == 2 and len(first.event_schedule) == 2
+    assert not hasattr(scenario, "catalog") and not hasattr(scenario, "sample_rate")
+    assert scenario.seed == config.seed == 42
+    assert scenario.environment == Environment()
+    assert scenario.propagation_model == PropagationModel()
+    # 0.1 + 0.2 meets 0.3, even with floating-point roundoff.
+    validate_simulation(scenario, prepared, config)
+
+
+def test_simulation_config_defaults_and_effective_output_duration():
+    config = SimulationConfig()
+    assert (config.duration_s, config.sample_rate, config.output_format, config.output_subtype) == (
+        60, 48_000, "WAV", "PCM_16",
+    )
+    assert config.n_output_samples == 2_880_000
+    assert config.duration_actual_s == 60
+    assert SimulationConfig(duration_s=0.25, sample_rate=10).n_output_samples == 2
+    assert SimulationConfig(duration_s=0.35, sample_rate=10).n_output_samples == 4
+    with pytest.raises(ValueError, match="zero output samples"):
+        SimulationConfig(duration_s=0.05, sample_rate=10)
+
+
+def test_emission_boundary_uses_effective_duration_in_both_rounding_directions(prepared):
+    owl, _ = prepared.list_calls()
+    emission = source_for(owl, event(owl, 0.15))
+    scenario = Scenario([Recorder((0, 0))], [emission])
+    short = SimulationConfig(duration_s=0.349, sample_rate=10)
+    assert short.duration_actual_s == 0.3
+    with pytest.raises(ValueError, match="effective session duration"):
+        validate_simulation(scenario, prepared, short)
+
+    long = replace(short, duration_s=0.351)
+    assert long.duration_actual_s == 0.4
+    validate_simulation(scenario, prepared, long)
+    exact = Scenario(scenario.recorders, [source_for(owl, event(owl, 0.2))])
+    validate_simulation(exact, prepared, long)
+    late = Scenario(scenario.recorders, [source_for(owl, event(owl, 0.4))])
+    with pytest.raises(ValueError, match="effective session duration"):
+        validate_simulation(late, prepared, long)
+
+
+def test_duplicate_source_ids_and_biological_identity_are_rejected(prepared):
+    owl, tit = prepared.list_calls()
+    recorders = [Recorder((0, 0))]
+    with pytest.raises(ValueError, match="Duplicate biological identity"):
+        Scenario(recorders, [source_for(owl), source_for(owl, source_id="S2")])
+    with pytest.raises(ValueError, match="Duplicate source_id"):
+        Scenario(recorders, [source_for(owl), source_for(tit, source_id="s1")])
+
+
+@pytest.mark.parametrize("case, message", [
+    ("missing_call", "call .* is not in the catalog"),
+    ("wrong_individual", "different biological identity"),
+    ("missing_identity", "biological identity .* is not in the catalog"),
+    ("overlap", "overlaps"),
+    ("coincident", "R01.*coincide"),
+    ("upsampling", "must not exceed the catalog"),
 ])
-def test_reject_invalid_scenarios(setup, change):
-    _, scenario = setup
-    change(scenario)
-    with pytest.raises((ValueError, TypeError)):
-        validate_scenario(scenario)
+def test_preflight_rejects_invalid_relationships(prepared, case, message):
+    owl, tit = prepared.list_calls()
+    recorders = [Recorder((0, 0))]
+    first = event(owl, 0.1)
+    config = SimulationConfig(duration_s=1, sample_rate=8_000)
+    candidates = {
+        "missing_call": source_for(owl, replace(first, call_id="missing")),
+        "wrong_individual": source_for(owl, event(tit, 0.1)),
+        "missing_identity": replace(source_for(owl), individual_id="missing"),
+        "overlap": source_for(owl, first, event(owl, 0.29)),
+        "coincident": source_for(owl, replace(first, position=(0, 0))),
+        "upsampling": source_for(owl, first),
+    }
+    if case == "upsampling":
+        config = replace(config, sample_rate=8_001)
+    scenario = Scenario(recorders, [candidates[case]])
+    with pytest.raises(ValueError, match=message):
+        validate_simulation(scenario, prepared, config)
 
 
-def test_disabled_to_white_requires_seed_and_snr(setup):
-    _, scenario = setup
-    scenario["noise"] = {"model": "none"}
-    scenario["event_overrides"] = {"E001": {"noise": {"model": "white_gaussian", "snr_ref_db": 5.}}}
-    with pytest.raises(ValueError, match="requires"):
-        validate_scenario(scenario)
-
-
-def test_persistence_and_portability(setup, tmp_path):
-    _, scenario = setup
-    root = tmp_path / "scenario"
-    path = save_scenario(scenario, root)
-    assert path.name == "scenario.json"
-    stored = json.loads(path.read_text(encoding="utf-8"))
-    assert stored["schema_version"] == 3
-    assert len(stored["catalog"]["sha256"]) == 64
-    assert stored["recording"] == {"pre_roll_s": 0.5, "post_roll_s": 0.5}
-    assert not stored["catalog"]["path"].startswith(str(tmp_path))
-    assert isinstance(stored["positions"]["P001"], list)
-    loaded = load_scenario(root)
-    assert loaded == scenario
-    assert isinstance(loaded["positions"]["P001"], tuple)
-    with pytest.raises(FileExistsError):
-        save_scenario(scenario, root)
-    moved = tmp_path / "relocated"
-    moved.mkdir()
-    shutil.copytree(tmp_path / "assets", moved / "assets")
-    shutil.copytree(root, moved / "scenario")
-    assert load_scenario(moved / "scenario")["catalog"]["catalog_id"] == "prepared"
-
-
-def test_catalog_mismatch_detected(setup, tmp_path):
-    _, scenario = setup
-    path = save_scenario(scenario, tmp_path / "scenario")
-    data = json.loads(path.read_text(encoding="utf-8"))
-    data["catalog"]["catalog_id"] = "wrong"
-    path.write_text(json.dumps(data), encoding="utf-8")
-    with pytest.raises(ValueError, match="identity"):
-        load_scenario(path)
-
-
-def test_recorder_builder_common_and_individual_settings():
-    geometry = {"R01": (0., 0.), "R02": (10., 0.)}
-    recorders = build_recorder_config(
-        geometry, sample_rate=16000,
-        overrides={"R02": {"sample_rate": 16000}},
+def test_no_sources_and_idle_sources_provide_valid_control_sessions(prepared):
+    owl, _ = prepared.list_calls()
+    # Individual recorders may share coordinates; their IDs distinguish channels.
+    recorders = [Recorder((0, 0)), Recorder((0, 0))]
+    config = SimulationConfig(duration_s=1, sample_rate=8_000)
+    validate_simulation(Scenario(recorders), prepared, config)
+    validate_simulation(
+        Scenario(recorders, [source_for(owl)], environment=Environment(enabled=False)),
+        prepared, config,
     )
-    assert all(set(r) == {"position", "sample_rate", "instrument_noise"}
-               for r in recorders.values())
-    assert recorders["R02"]["instrument_noise"] == {"model": "none"}
-    assert build_recorder_config(geometry)["R01"] == {"position": (0., 0.)}
-    with pytest.raises(ValueError):
-        build_recorder_config(geometry, sample_rate=16000,
-                              overrides={"R02": {"position": (3., 4.)}})
-    with pytest.raises(ValueError):
-        build_recorder_config(geometry, sample_rate=16000,
-                              instrument_noise={"model": "pink"})
+    with pytest.raises(TypeError, match="prepared CallCatalog"):
+        validate_simulation(Scenario(recorders), None, config)
 
 
-def test_scenario_binds_catalog_metadata_not_json_formatting(setup, tmp_path):
-    catalog, scenario = setup
-    path = save_scenario(scenario, tmp_path / "scenario")
-    catalog_file = catalog.catalog_path / "catalog.json"
-    metadata = json.loads(catalog_file.read_text(encoding="utf-8"))
-    catalog_file.write_text(json.dumps(metadata, sort_keys=True), encoding="utf-8")
-    assert load_scenario(path) == scenario
-
-    metadata["calls"][0]["active_intervals"] = [[0, 0.001]]
-    catalog_file.write_text(json.dumps(metadata), encoding="utf-8")
-    CallCatalog.load(catalog.catalog_path).validate()
-    with pytest.raises(ValueError, match="Catalog SHA-256 mismatch for scenario catalog"):
-        load_scenario(path)
-
-
-def test_legacy_catalog_and_scenario_remain_usable_without_digest(setup, tmp_path):
-    catalog, scenario = setup
-    catalog_file = catalog.catalog_path / "catalog.json"
-    metadata = json.loads(catalog_file.read_text(encoding="utf-8"))
-    metadata["schema_version"] = 1
-    del metadata["file_sha256"]
-    catalog_file.write_text(json.dumps(metadata), encoding="utf-8")
-    legacy_catalog = CallCatalog.load(catalog.catalog_path)
-    legacy_catalog.validate()
-    scenario = build_scenario(**{**scenario, "catalog": legacy_catalog})
-    assert "sha256" not in scenario["catalog"]
-    path = save_scenario(scenario, tmp_path / "scenario")
-    data = json.loads(path.read_text(encoding="utf-8"))
-    assert data["schema_version"] == 2
-    assert load_scenario(path) == scenario
-
-    migrated = legacy_catalog.new_version("prepared_integrity", tmp_path / "prepared-integrity")
-    migrated.finalize()
-    new_catalog_json = json.loads(
-        (migrated.catalog_path / "catalog.json").read_text(encoding="utf-8")
-    )
-    assert new_catalog_json["file_sha256"]
-    migrated_scenario = build_scenario(**{**scenario, "catalog": migrated})
-    migrated_file = save_scenario(migrated_scenario, tmp_path / "scenario-integrity")
-    assert json.loads(migrated_file.read_text(encoding="utf-8"))["schema_version"] == 3
-    assert load_scenario(migrated_file) == migrated_scenario
-
-    data["schema_version"] = 3
-    path.write_text(json.dumps(data), encoding="utf-8")
-    with pytest.raises(ValueError, match="Invalid catalog reference"):
-        load_scenario(path)
+def test_corrupt_catalog_files_are_detected_before_simulation(prepared):
+    owl, _ = prepared.list_calls()
+    scenario = Scenario([Recorder((0, 0))], [source_for(owl, event(owl, 0.1))])
+    config = SimulationConfig(duration_s=1, sample_rate=8_000)
+    audio, rate = owl.load_audio()
+    corrupted = audio.copy()
+    corrupted[1] = np.nan
+    sf.write(owl.audio_path, corrupted, rate, subtype="FLOAT")
+    with pytest.raises(ValueError, match="finite samples"):
+        validate_simulation(scenario, prepared, config)
+    owl.audio_path.unlink()
+    with pytest.raises(ValueError, match="Cannot validate prepared catalog"):
+        validate_simulation(Scenario(scenario.recorders), prepared, config)
 
 
-def test_scenario_rejects_rehashed_audio_under_same_catalog_id(setup, tmp_path):
-    catalog, scenario = setup
-    path = save_scenario(scenario, tmp_path / "scenario")
-    replacement = tmp_path / "replacement"
-    shutil.copytree(catalog.catalog_path, replacement)
-    metadata_path = replacement / "catalog.json"
-    data = json.loads(metadata_path.read_text(encoding="utf-8"))
-    filename = data["calls"][0]["audio_path"]
-    audio = replacement / filename
-    original, rate = sf.read(audio)
-    sf.write(audio, -original, rate, subtype="FLOAT")
-    data["file_sha256"][filename] = hashlib.sha256(audio.read_bytes()).hexdigest()
-    metadata_path.write_text(json.dumps(data), encoding="utf-8")
-    CallCatalog.load(replacement).validate()
+def test_free_field_caps_gain_without_changing_travel_time():
+    model = PropagationModel(speed_of_sound_m_s=340, reference_distance_m=1)
+    assert model.calculate((0, 0), (0.25, 0)) == {
+        "distance_m": 0.25, "delay_s": 0.25 / 340, "gain": 1.0,
+    }
+    small_reference = replace(model, reference_distance_m=0.1)
+    assert small_reference.calculate((0, 0), (1, 0)) == {
+        "distance_m": 1.0, "delay_s": 1 / 340, "gain": 0.1,
+    }
 
-    data = json.loads(path.read_text(encoding="utf-8"))
-    data["catalog"]["path"] = "../replacement"
-    path.write_text(json.dumps(data), encoding="utf-8")
-    with pytest.raises(ValueError, match="Catalog SHA-256 mismatch for scenario catalog"):
-        load_scenario(path)
+
+@pytest.mark.parametrize("build, message", [
+    (lambda: Event("call", (0, 0), -0.01), "start_time_s"),
+    (lambda: Event("call", (0, math.inf), 0), "event position"),
+    (lambda: Source("S1", "", "P01"), "species"),
+    (lambda: Source("S1", "Tits", "P01", ["call"]), "Event objects"),
+    (lambda: Environment(enabled=1), "boolean"),
+    (lambda: Environment(reference_snr_db=math.nan), "reference_snr_db"),
+    (lambda: Environment(reference_snr_std_db=-1), "nonnegative"),
+    (lambda: PropagationModel(speed_of_sound_m_s=0), "positive"),
+    (lambda: PropagationModel(reference_distance_m=-1), "positive"),
+    (lambda: Scenario([Recorder((0, 0))], seed=-1), "scenario seed"),
+    (lambda: SimulationConfig(seed=True), "simulation seed"),
+    (lambda: SimulationConfig(sample_rate=0), "sample_rate"),
+    (lambda: SimulationConfig(duration_s=math.inf), "duration_s"),
+    (lambda: SimulationConfig(duration_s=1e308), "finite sample count"),
+    (lambda: SimulationConfig(output_format="OGG", output_subtype="VORBIS"), "Unsupported"),
+    (lambda: SimulationConfig(output_format="FLAC", output_subtype="FLOAT"), "Unsupported"),
+])
+def test_invalid_configuration_parameters(build, message):
+    with pytest.raises((TypeError, ValueError), match=message):
+        build()
+
+
+@pytest.mark.parametrize("file_format, subtype", [
+    (file_format, encoding)
+    for file_format, encodings in {
+        "WAV": ("PCM_16", "PCM_24", "PCM_32", "FLOAT"),
+        "AIFF": ("PCM_16", "PCM_24", "PCM_32", "FLOAT"),
+        "FLAC": ("PCM_16", "PCM_24"),
+    }.items()
+    for encoding in encodings
+])
+def test_supported_format_pairs_are_checked_by_soundfile(file_format, subtype):
+    label = (file_format.lower(), subtype.lower())
+    if sf.check_format(file_format, subtype):
+        result = SimulationConfig(output_format=label[0], output_subtype=label[1])
+        assert (result.output_format, result.output_subtype) == (file_format, subtype)
+    else:
+        with pytest.raises(ValueError, match="SoundFile does not support"):
+            SimulationConfig(output_format=label[0], output_subtype=label[1])
+
+
+def test_format_pair_failure_from_backend_is_reported(monkeypatch):
+    monkeypatch.setattr(sf, "check_format", lambda *_: False)
+    with pytest.raises(ValueError, match="SoundFile does not support WAV/PCM_16"):
+        SimulationConfig()

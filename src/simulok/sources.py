@@ -1,67 +1,35 @@
-"""Build persistent acoustic source identities from a prepared call catalog."""
+"""Biological sources and their chronological emission schedules."""
 
-from simulok.call_catalog import CallCatalog
+from dataclasses import dataclass, field, replace
+
+from simulok._validation import nonempty_label, portable_id
+from simulok.events import Event
 
 
-def build_sources(
-    catalog: CallCatalog,
-    individuals: str | list[str] = "all",
-    source_ids: dict[str, str] | None = None,
-) -> dict[str, dict[str, str]]:
-    """Create one source per selected individual without storing audio or calls.
+@dataclass(frozen=True)
+class Source:
+    """One biological individual with a list of scheduled emissions."""
 
-    By default, each source ID equals its catalog individual ID. A mapping in
-    ``source_ids`` may override IDs for selected individuals only.
-    """
-    if not isinstance(catalog, CallCatalog):
-        raise TypeError("catalog must be a CallCatalog")
-    if catalog.catalog_type != "prepared":
-        raise ValueError("catalog must be prepared")
-    if catalog.status != "finalized":
-        raise ValueError("catalog must be finalized")
+    source_id: str
+    species: str
+    individual_id: str
+    event_schedule: list[Event] = field(default_factory=list)
 
-    available = catalog.list_individuals()
-    if individuals == "all":
-        selected = list(available)
-    elif isinstance(individuals, list):
-        if not individuals:
-            raise ValueError("individuals cannot be empty")
-        for individual_id in individuals:
-            if not isinstance(individual_id, str):
-                raise TypeError("individual IDs must be strings")
-            if not individual_id.strip():
-                raise ValueError("individual IDs cannot be empty")
-        if len(individuals) != len(set(individuals)):
-            raise ValueError("individuals cannot contain duplicates")
-        unknown = set(individuals) - available.keys()
-        if unknown:
-            raise ValueError(f"Unknown individual ID(s): {', '.join(sorted(unknown))}")
-        selected = individuals
-    else:
-        raise TypeError("individuals must be 'all' or a list of individual IDs")
+    def __post_init__(self):
+        portable_id("source_id", self.source_id)
+        nonempty_label("species", self.species)
+        nonempty_label("individual_id", self.individual_id)
 
-    if source_ids is None:
-        source_ids = {}
-    if not isinstance(source_ids, dict):
-        raise TypeError("source_ids must be a dictionary or None")
+        schedule = list(self.event_schedule)
+        if not all(isinstance(event, Event) for event in schedule):
+            raise TypeError(f"{self.source_id}: event_schedule must contain Event objects")
+        schedule.sort(key=lambda event: event.start_time_s)
+        for index, event in enumerate(schedule, 1):
+            numbered = replace(event)
+            object.__setattr__(numbered, "event_id", _event_id(index))
+            schedule[index - 1] = numbered
+        object.__setattr__(self, "event_schedule", schedule)
 
-    for individual_id, source_id in source_ids.items():
-        if not isinstance(individual_id, str):
-            raise TypeError("source_ids keys must be individual ID strings")
-        if individual_id not in selected:
-            raise ValueError(f"source_ids refers to an unselected individual: {individual_id}")
-        if not isinstance(source_id, str):
-            raise TypeError("source IDs must be strings")
-        if not source_id.strip():
-            raise ValueError("source IDs cannot be empty")
 
-    sources: dict[str, dict[str, str]] = {}
-    for individual_id in selected:
-        source_id = source_ids.get(individual_id, individual_id)
-        if source_id in sources:
-            raise ValueError(f"Duplicate source_id: {source_id}")
-        sources[source_id] = {
-            "species": available[individual_id],
-            "individual_id": individual_id,
-        }
-    return sources
+def _event_id(index):
+    return f"E{index:03d}"

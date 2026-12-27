@@ -1,142 +1,270 @@
-"""Utilities for building reproducible CallCatalog objects from CSV manifests."""
+"""Build a prepared CallCatalog from selected collection vocalizations."""
 
 import csv
+from datetime import datetime, timezone
+import json
+import math
+from numbers import Integral, Real
 from pathlib import Path
+import re
+from tempfile import TemporaryDirectory
+import warnings
 
-from simulok.call import Call
-from simulok.call_catalog import CallCatalog, _next_identity
-from simulok.audio_extraction import load_raven_selections
+import numpy as np
+import soundfile as sf
+
+from simulok import __version__
+from simulok.audio_extraction import load_raven_interval, select_channel
+from simulok.audio_preparation import (
+    calculate_peak,
+    calculate_rms,
+    calculate_target_level,
+    normalize_audio,
+    resample_audio,
+)
+from simulok.call_catalog import CALL_FIELDS, CallCatalog, _prepared_path
+from simulok.collection import CallCollection
+from simulok.denoising import _denoise, _resolve_denoising_config
 
 
-def load_call_manifest(manifest_path, datasets_dir):
-    """Load a CSV selection manifest with optional individual_id column.
+def _raven_path(audio_path):
+    pattern = re.compile(
+        re.escape(audio_path.stem) + r"\.Table\.[0-9]+\.selections\.txt", re.IGNORECASE,
+    )
+    matches = sorted(
+        item for item in audio_path.parent.iterdir() if pattern.fullmatch(item.name)
+    )
+    if len(matches) > 1:
+        names = ", ".join(item.name for item in matches)
+        raise ValueError(f"Multiple Raven tables match {audio_path.name}: {names}")
+    return matches[0] if matches else None
 
-    Missing identities remain ``None`` at this stage; the catalog builder
-    resolves them deterministically before importing audio.
-    """
-    manifest_path = Path(manifest_path)
-    datasets_dir = Path(datasets_dir).resolve()
-    required_columns = {
-        "call_id", "dataset_id", "species", "audio_path", "annotation_path"
+
+def _prepare_call(call, collection_path, sample_rate, pre_margin_s, post_margin_s, denoising):
+    try:
+        annotation = _raven_path(call.audio_path)
+        with sf.SoundFile(call.audio_path) as wav:
+            if wav.format not in {"WAV", "WAVEX", "RF64"}:
+                raise ValueError("input audio must be a WAV file")
+            original_rate = wav.samplerate
+            duration = wav.frames / original_rate
+            if wav.frames < 1:
+                raise ValueError("input WAV is empty")
+
+            if annotation is None:
+                warnings.warn(
+                    f"{call.call_id}: Raven table is missing; treating the whole WAV as active",
+                    RuntimeWarning, stacklevel=3,
+                )
+                start, end, low, high = 0.0, duration, None, None
+                first, stop = 0, wav.frames
+            else:
+                start, end, low, high = load_raven_interval(
+                    annotation, duration_s=duration, sample_rate=original_rate,
+                )
+                first, stop = round(start * original_rate), round(end * original_rate)
+                if first == stop:
+                    raise ValueError("active interval contains no samples at the input rate")
+
+            before = round(min(pre_margin_s, first / original_rate) * original_rate)
+            after = round(min(post_margin_s, (wav.frames - stop) / original_rate) * original_rate)
+            clip_start = first - before
+            clip_length = stop + after - clip_start
+            wav.seek(clip_start)
+            audio = select_channel(wav.read(clip_length, dtype="float64"))
+            if audio.size != clip_length or not np.isfinite(audio).all():
+                raise ValueError("input channel does not contain the expected finite samples")
+
+        active_stop = stop - clip_start
+        applied, reason = False, None
+        if denoising is not None:
+            interval = [(before / original_rate, active_stop / original_rate)]
+            audio, result = _denoise(audio, original_rate, interval, denoising)
+            applied = result["status"] == "applied"
+            if not applied:
+                reason = result["reason"]
+                warnings.warn(
+                    f"{call.call_id}: denoising skipped ({reason.replace('_', ' ')})",
+                    RuntimeWarning, stacklevel=3,
+                )
+
+        resampled = resample_audio(audio, original_rate, sample_rate)
+        first_output = round(before * sample_rate / original_rate)
+        stop_output = round(active_stop * sample_rate / original_rate)
+        retained = resampled[first_output:stop_output].copy()
+        if not retained.size:
+            raise ValueError("active interval contains no retained samples after resampling")
+        rms = calculate_rms(retained)
+        if not math.isfinite(rms) or rms <= 0:
+            raise ValueError("retained vocalization must have a finite positive RMS")
+    except (OSError, ValueError, sf.LibsndfileError) as error:
+        raise ValueError(f"{call.call_id} ({call.audio_path}): {error}") from error
+
+    row = {
+        "call_id": call.call_id,
+        "species": call.species,
+        "individual_id": call.individual_id,
+        "individual_id_origin": call.individual_id_origin,
+        "audio_path": _prepared_path(call.species, call.individual_id, call.call_id).as_posix(),
+        "original_audio_path": call.audio_path.relative_to(collection_path).as_posix(),
+        "active_interval_origin": "raven" if annotation is not None else "full_audio",
+        "original_start_s": start,
+        "original_end_s": end,
+        "low_freq_hz": low,
+        "high_freq_hz": high,
+        "original_sample_rate": original_rate,
+        "duration_s": retained.size / sample_rate,
+        "pre_margin_actual_s": before / original_rate,
+        "post_margin_actual_s": after / original_rate,
+        "denoising_applied": "true" if applied else "false",
+        "denoising_reason": reason,
+        "rms_before_normalization_dbfs": _dbfs(rms),
     }
-    records = []
-    seen_ids = set()
-
-    with manifest_path.open("r", encoding="utf-8-sig", newline="") as file:
-        reader = csv.DictReader(file)
-        if not required_columns.issubset(reader.fieldnames or []):
-            raise ValueError("Missing required manifest columns")
-        for row_number, row in enumerate(reader, start=2):
-            call_id = (row["call_id"] or "").strip()
-            dataset_id = (row["dataset_id"] or "").strip()
-            species = (row["species"] or "").strip()
-            individual_id = (row.get("individual_id") or "").strip() or None
-            if not all((call_id, dataset_id, species)):
-                raise ValueError(f"Missing required value at row {row_number}")
-            if call_id in seen_ids:
-                raise ValueError(f"Duplicate call_id: {call_id}")
-            seen_ids.add(call_id)
-
-            dataset_dir = (datasets_dir / dataset_id).resolve()
-            if dataset_dir.parent != datasets_dir:
-                raise ValueError(f"Invalid dataset_id: {dataset_id}")
-
-            def resolve_file(value, required):
-                value = (value or "").strip()
-                if not value:
-                    if required:
-                        raise ValueError(f"Missing file path at row {row_number}")
-                    return None
-                relative_path = Path(value.replace("\\", "/"))
-                if relative_path.is_absolute() or ".." in relative_path.parts:
-                    raise ValueError(f"Invalid relative path: {value}")
-                path = (dataset_dir / relative_path).resolve()
-                if not path.is_relative_to(dataset_dir):
-                    raise ValueError(f"Path outside dataset: {value}")
-                if not path.is_file():
-                    raise FileNotFoundError(f"File not found: {path}")
-                return path
-
-            audio = resolve_file(row["audio_path"], required=True)
-            annotation = resolve_file(row["annotation_path"], required=False)
-            if audio.suffix.lower() != ".wav":
-                raise ValueError(f"Audio file must be WAV: {audio}")
-            records.append({
-                "call_id": call_id,
-                "dataset_id": dataset_id,
-                "species": species,
-                "audio_path": audio,
-                "annotation_path": annotation,
-                "individual_id": individual_id,
-            })
-    return records
+    return retained, rms, row
 
 
-def _resolve_identities(records):
-    """Reserve provided identities, then generate IDs in stable call_id order."""
-    provided_species = {}
-    occupied = set()
-    for record in records:
-        identity = record["individual_id"]
-        if identity is None:
-            continue
-        previous = provided_species.setdefault(identity, record["species"])
-        if previous != record["species"]:
-            raise ValueError(f"Individual ID {identity!r} spans multiple species")
-        occupied.add(identity)
-    generated = {}
-    for record in sorted(records, key=lambda row: (row["species"], row["call_id"])):
-        if record["individual_id"] is None:
-            identity = _next_identity(record["species"], occupied)
-            generated[record["call_id"]] = identity
-            occupied.add(identity)
-    return generated
+def _dbfs(amplitude):
+    return 20.0 * math.log10(amplitude)
 
 
-def build_call_catalog(manifest_path, datasets_dir, output_dir, catalog_id):
-    """Build and finalize a portable original catalog without overwriting data."""
-    output_dir = Path(output_dir)
-    if output_dir.exists():
-        raise FileExistsError(f"Catalog already exists: {output_dir}")
-    records = load_call_manifest(manifest_path, datasets_dir)
-    if not records:
-        raise ValueError("Cannot build an empty catalog")
-    generated_ids = _resolve_identities(records)
+def _write_call(root, row, audio, rms, target, sample_rate):
+    try:
+        with np.errstate(over="ignore", invalid="ignore"):
+            normalized, _ = normalize_audio(audio, rms, target)
+            stored = normalized.astype(np.float32)
+        stored_rms = calculate_rms(stored)
+        if not math.isclose(stored_rms, target, rel_tol=2 * np.finfo(np.float32).eps):
+            raise ValueError("the normalized RMS cannot be represented in FLOAT32")
+        row["rms_after_normalization_dbfs"] = _dbfs(stored_rms)
+        row["peak_dbfs"] = _dbfs(calculate_peak(stored))
+        wav_path = root / row["audio_path"]
+        wav_path.parent.mkdir(parents=True, exist_ok=True)
+        sf.write(wav_path, stored, sample_rate, format="WAV", subtype="FLOAT")
+    except (ValueError, OSError, sf.LibsndfileError) as error:
+        raise ValueError(f"{row['call_id']}: {error}") from error
 
-    # Validate every source before creating the output directory.
-    call_inputs = []
-    for record in records:
-        annotation = record["annotation_path"]
-        intervals = None
-        if annotation is not None:
-            selections = load_raven_selections(annotation)
-            intervals = [(item["start_time"], item["end_time"]) for item in selections]
-        provided = record["individual_id"]
-        call = Call(
-            call_id=record["call_id"],
-            audio_path=record["audio_path"],
-            species=record["species"],
-            individual_id=provided or generated_ids[record["call_id"]],
-            individual_id_origin="provided" if provided else "generated",
-            active_intervals=intervals,
-            provenance={
-                "dataset_id": record["dataset_id"],
-                "dataset_audio_path": record["audio_path"].relative_to(
-                    (Path(datasets_dir).resolve() / record["dataset_id"])
-                ).as_posix(),
-                "annotation_file": annotation.name if annotation else None,
-            },
-        )
-        call.validate_audio()
-        call_inputs.append((call, annotation))
 
-    output_dir.mkdir(parents=True, exist_ok=False)
-    catalog = CallCatalog(catalog_id, output_dir)
-    for call, annotation in call_inputs:
-        catalog.add_call(call)
-        if annotation is not None:
-            catalog.add_annotation(call.call_id, annotation)
-    catalog.finalize()
-    loaded = CallCatalog.load(output_dir)
-    loaded.validate()
-    return loaded
+def _write_json(path, data):
+    with path.open("w", encoding="utf-8") as file:
+        json.dump(data, file, ensure_ascii=False, allow_nan=False, indent=2)
+        file.write("\n")
+
+
+def build_call_catalog(
+    selection,
+    output_dir,
+    *,
+    sample_rate=192_000,
+    pre_margin_s=0.3,
+    post_margin_s=0.3,
+    denoising=None,
+    normalization_strategy="fixed",
+    target_rms_dbfs=-15.0,
+):
+    """Prepare the selected calls and open the resulting catalog.
+
+    A collection view or the full collection can be used as the selection.
+    Group strategies derive their target from linear RMS values. The optional
+    target_rms_dbfs parameter provides the target for the fixed strategy.
+    """
+    if not isinstance(selection, CallCollection):
+        raise TypeError("selection must come from load_collection() or collection.select()")
+    calls = selection.list_calls()
+    if not calls:
+        raise ValueError("Cannot build a catalog from an empty selection")
+
+    if isinstance(sample_rate, bool) or not isinstance(sample_rate, Integral) or sample_rate < 1:
+        raise ValueError("sample_rate must be a positive integer")
+    for name, value in (("pre_margin_s", pre_margin_s), ("post_margin_s", post_margin_s)):
+        if isinstance(value, bool) or not isinstance(value, Real) or not math.isfinite(value) or value < 0:
+            raise ValueError(f"{name} must be a finite nonnegative number")
+    if normalization_strategy not in ("fixed", "mean", "median", "p95"):
+        raise ValueError("normalization_strategy must be fixed, mean, median, or p95")
+    denoising_config = _resolve_denoising_config(denoising)
+    sample_rate = int(sample_rate)
+    pre_margin_s, post_margin_s = float(pre_margin_s), float(post_margin_s)
+
+    target = None
+    if normalization_strategy == "fixed":
+        if (
+            isinstance(target_rms_dbfs, bool) or not isinstance(target_rms_dbfs, Real)
+            or not math.isfinite(target_rms_dbfs)
+        ):
+            raise ValueError("target_rms_dbfs must be finite")
+        try:
+            target = 10.0 ** (float(target_rms_dbfs) / 20.0)
+        except OverflowError as error:
+            raise ValueError("target_rms_dbfs must map to a finite positive amplitude") from error
+        if not math.isfinite(target) or target <= 0:
+            raise ValueError("target_rms_dbfs must map to a finite positive amplitude")
+
+    destination = Path(output_dir)
+    if destination.exists() or destination.is_symlink():
+        raise FileExistsError(f"Catalog output already exists: {destination}")
+    destination = destination.resolve()
+    if destination.is_relative_to(selection.path):
+        raise ValueError("Catalog output must be outside the input collection")
+    destination.parent.mkdir(parents=True, exist_ok=True)
+
+    with TemporaryDirectory(prefix=".simulok-", dir=destination.parent) as temporary:
+        work = Path(temporary)
+        staged = work / "catalog"
+        staged.mkdir()
+        measurements = []
+        for index, call in enumerate(calls):
+            audio, rms, row = _prepare_call(
+                call, selection.path, sample_rate, pre_margin_s, post_margin_s, denoising_config,
+            )
+            if target is None:
+                # Keep the measured signal for the second pass even if the input changes.
+                np.save(work / f"{index}.npy", audio, allow_pickle=False)
+            else:
+                _write_call(staged, row, audio, rms, target, sample_rate)
+            measurements.append((rms, row))
+            del audio
+
+        if target is None:
+            target = calculate_target_level(
+                [rms for rms, _ in measurements], strategy=normalization_strategy,
+            )
+            for index, (rms, row) in enumerate(measurements):
+                audio = np.load(work / f"{index}.npy", allow_pickle=False)
+                _write_call(staged, row, audio, rms, target, sample_rate)
+                del audio
+
+        with (staged / "calls.csv").open("w", encoding="utf-8", newline="") as file:
+            writer = csv.DictWriter(file, fieldnames=CALL_FIELDS)
+            writer.writeheader()
+            writer.writerows(row for _, row in measurements)
+
+        _write_json(staged / "preparation.json", {
+            "pre_margin_s": pre_margin_s,
+            "post_margin_s": post_margin_s,
+            "sample_rate": sample_rate,
+            "denoising": denoising_config,
+            "normalization_strategy": normalization_strategy,
+            "target_rms_dbfs": _dbfs(target),
+        })
+        _write_json(staged / "catalog.json", {
+            "catalog_id": destination.name,
+            "collection_path": str(selection.path),
+            "created_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+            "simulok_version": __version__,
+            "n_species": len(selection.list_species()),
+            "n_individuals": len(selection.list_individuals()),
+            "n_calls": len(calls),
+        })
+
+        # Claim the destination exclusively and publish the catalog descriptor last.
+        destination.mkdir()
+        moved = []
+        try:
+            for name in ("audio", "calls.csv", "preparation.json", "catalog.json"):
+                (staged / name).rename(destination / name)
+                moved.append(name)
+            return CallCatalog.load(destination)
+        except BaseException:
+            for name in reversed(moved):
+                (destination / name).rename(staged / name)
+            destination.rmdir()
+            raise

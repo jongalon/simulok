@@ -1,11 +1,14 @@
 """Utilities for two-dimensional recorder geometries."""
 
+from __future__ import annotations
+
 import math
 from numbers import Real
+from typing import TYPE_CHECKING
 
-import matplotlib.pyplot as plt
-from matplotlib.axes import Axes
-from matplotlib.figure import Figure
+if TYPE_CHECKING:
+    from matplotlib.axes import Axes
+    from matplotlib.figure import Figure
 
 
 def validate_geometry(
@@ -141,6 +144,8 @@ def plot_geometry(
     if source_label_fontsize is None:
         source_label_fontsize = max(6, label_fontsize - 2)
 
+    import matplotlib.pyplot as plt
+
     fig, ax = plt.subplots()
 
     xs = []
@@ -255,98 +260,3 @@ def plot_geometry(
     fig.tight_layout()
 
     return fig, ax
-
-
-
-def build_recorder_config(
-    recorder_geometry: dict[str, tuple[float, float]],
-    sample_rate: int | None = None,
-    instrument_noise: dict | None = None,
-    overrides: dict[str, dict] | None = None,
-) -> dict[str, dict]:
-    """Build recorder configurations with optional common recording settings.
-
-    Without settings, preserve the original position-only interface.
-    When sample_rate is supplied, all recorders receive a full configuration.
-    Overrides may change sample_rate and instrument_noise, not position.
-    """
-    from copy import deepcopy
-    from numbers import Integral
-
-    validate_geometry(recorder_geometry)
-
-    if sample_rate is None:
-        if instrument_noise is not None or overrides is not None:
-            raise ValueError("sample_rate is required when configuring recorders")
-        return {
-            recorder_id: {"position": (float(position[0]), float(position[1]))}
-            for recorder_id, position in recorder_geometry.items()
-        }
-
-    if isinstance(sample_rate, bool) or not isinstance(sample_rate, Integral) or sample_rate <= 0:
-        raise ValueError("sample_rate must be a positive integer")
-    if instrument_noise is None:
-        instrument_noise = {"model": "none"}
-    if instrument_noise != {"model": "none"}:
-        raise ValueError("Only instrument_noise model 'none' is supported")
-    if overrides is None:
-        overrides = {}
-    if not isinstance(overrides, dict):
-        raise TypeError("overrides must be a dictionary")
-    if set(overrides) - set(recorder_geometry):
-        raise ValueError("overrides contains unknown recorder IDs")
-
-    result = {
-        recorder_id: {
-            "position": (float(position[0]), float(position[1])),
-            "sample_rate": int(sample_rate),
-            "instrument_noise": deepcopy(instrument_noise),
-        }
-        for recorder_id, position in recorder_geometry.items()
-    }
-    for recorder_id, patch in overrides.items():
-        if not isinstance(patch, dict) or not set(patch) <= {"sample_rate", "instrument_noise"}:
-            raise ValueError(f"Recorder {recorder_id}: invalid overrides")
-        result[recorder_id].update(deepcopy(patch))
-    for recorder_id, config in result.items():
-        rate = config["sample_rate"]
-        if isinstance(rate, bool) or not isinstance(rate, Integral) or rate <= 0:
-            raise ValueError(f"Recorder {recorder_id}: sample_rate must be positive integer")
-        if config["instrument_noise"] != {"model": "none"}:
-            raise ValueError(f"Recorder {recorder_id}: only instrument_noise 'none' is supported")
-    return result
-
-
-
-def extract_recorder_geometry(
-    recorder_config: dict[str, dict],
-) -> dict[str, tuple[float, float]]:
-    """Extract and validate 2D recorder geometry from configurations.
-
-    Additional recorder properties are ignored. The input configuration
-    is not modified.
-    """
-    if not isinstance(recorder_config, dict):
-        raise TypeError("recorder_config must be a dictionary")
-
-    geometry = {}
-
-    for recorder_id, config in recorder_config.items():
-        if not isinstance(config, dict):
-            raise TypeError(
-                f"Configuration for {recorder_id} must be a dictionary"
-            )
-
-        if "position" not in config:
-            raise ValueError(
-                f"Missing position for recorder {recorder_id}"
-            )
-
-        geometry[recorder_id] = config["position"]
-
-    validate_geometry(geometry)
-
-    return {
-        recorder_id: (float(position[0]), float(position[1]))
-        for recorder_id, position in geometry.items()
-    }
